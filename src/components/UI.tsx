@@ -25,24 +25,34 @@ export const propertyImages: ImageSourcePropType[] = [
   require('../../assets/images/property-room.jpg'),
 ];
 
+export function propertyImageSource(property: Property, index = 0): ImageSourcePropType {
+  const uri = property.photos?.[index];
+  if (uri) return { uri };
+  return propertyImages[property.image] ?? propertyImages[0];
+}
+
 export function ScreenShell({
   children,
   scroll = true,
   bottom = false,
   contentStyle,
   background = theme.colors.background,
+  showPattern = true,
 }: {
   children: React.ReactNode;
   scroll?: boolean;
   bottom?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
   background?: string;
+  showPattern?: boolean;
 }) {
   const { width } = useWindowDimensions();
   const horizontalPadding = width < 370 ? 14 : width > 720 ? 28 : 18;
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: background }]} edges={['top', 'left', 'right']}>
-      <ImageBackground source={require('../../assets/images/pattern-background.png')} resizeMode="cover" style={StyleSheet.absoluteFill} imageStyle={{ opacity: 0.11 }} />
+      {showPattern && (
+      <ImageBackground source={require('../../assets/images/background_pattern.png')} resizeMode="cover" style={StyleSheet.absoluteFill} imageStyle={{ opacity: 0.41 }} />
+      )}
       {scroll ? (
         <ScrollView
           style={styles.flex}
@@ -102,7 +112,7 @@ export function TopBar({
           <Ionicons name="chevron-back" size={23} color={theme.colors.ink} />
         </Pressable>
       ) : <View style={styles.backButton} />}
-      <AppText size={17} weight="700" style={styles.topBarTitle}>{title}</AppText>
+      <AppText size={25} weight="700" style={styles.topBarTitle}>{title}</AppText>
       <View style={styles.topBarRight}>{right}</View>
     </View>
   );
@@ -228,7 +238,7 @@ export function PropertyCard({
   return (
     <Pressable onPress={onPress} style={[styles.propertyCard, horizontal ? { width: cardWidth as number } : styles.fullCard]}>
       <View style={styles.propertyImageWrap}>
-        <Image source={propertyImages[property.image]} style={styles.propertyImage} resizeMode="cover" />
+        <Image source={property.photos?.[0] ? { uri: property.photos[0] } : propertyImageSource(property)} style={styles.propertyImage} resizeMode="cover" />
         {property.featured ? <View style={styles.popularTag}><AppText size={10} weight="700" color="#FFFFFF">Popular</AppText></View> : null}
         <Pressable onPress={(event) => { event.stopPropagation(); onSave?.(); }} style={styles.saveButton} hitSlop={6} accessibilityLabel={saved ? 'Remove bookmark' : 'Save property'}>
           <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={18} color={saved ? theme.colors.primaryDark : theme.colors.ink} />
@@ -237,7 +247,7 @@ export function PropertyCard({
       <View style={styles.propertyInfo}>
         <View style={styles.propertyTitleLine}>
           <AppText size={14} weight="700" numberOfLines={1} style={{ flex: 1 }}>{property.name}</AppText>
-          <AppText size={14} weight="800" color={theme.colors.primaryDark}>₵{property.price}<AppText size={10} color={theme.colors.muted} weight="500">/day</AppText></AppText>
+          <AppText size={14} weight="800" color={theme.colors.primaryDark}>From ₵{(property.roomTypes?.[0]?.price ?? property.price).toLocaleString()}<AppText size={10} color={theme.colors.muted} weight="500">/{property.roomTypes?.[0]?.pricePeriod === 'year' ? 'year' : 'day'}</AppText></AppText>
         </View>
         <AppText size={11} color={theme.colors.muted}>{property.area}</AppText>
         <View style={styles.propertyMetaRow}>
@@ -307,14 +317,14 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 24 },
   bottomContent: { paddingBottom: 108 },
-  topBar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  topBar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 },
   backButton: { width: 38, height: 38, alignItems: 'flex-start', justifyContent: 'center' },
-  topBarTitle: { flex: 1, textAlign: 'center' },
+  topBarTitle: { flex: 1, textAlign: 'left', marginLeft: 10, },
   topBarRight: { width: 38, alignItems: 'flex-end', justifyContent: 'center' },
   button: { minHeight: 48, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 18 },
   fieldWrap: { gap: 7, marginBottom: 14 },
   fieldLabel: { marginLeft: 2 },
-  inputBox: { minHeight: 48, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' },
+  inputBox: { minHeight: 58, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' },
   input: { flex: 1, color: theme.colors.ink, fontSize: 14, paddingVertical: 11, minWidth: 0 },
   chip: { borderRadius: 50, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: '#FFFFFF' },
   chipActive: { borderColor: theme.colors.primary, backgroundColor: theme.colors.primaryPale },

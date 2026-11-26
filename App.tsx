@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View, StatusBar } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from './src/theme';
-import { properties } from './src/data';
-import type { BookingDetails, Property, ScreenName, SearchFilters, UserRole } from './src/types';
+import { initialHostApplications, properties } from './src/data';
+import type { BookingDetails, HostApplicationStatus, Property, ScreenName, SearchFilters, UserRole } from './src/types';
 import { signInDemo } from './src/services/auth';
 import { AppText } from './src/components/UI';
 import {
@@ -25,15 +26,15 @@ const TAB_GUEST: Partial<Record<ScreenName, 'home' | 'bookmarks' | 'bookings' | 
 };
 const HOST_ROUTES = new Set<ScreenName>(['hostDashboard', 'hostListings', 'createListing', 'messages', 'hostInsights', 'hostSettings', 'hostProfile']);
 const ADMIN_ROUTES = new Set<ScreenName>(['adminUsers', 'adminApprovals', 'adminBookings']);
+const ADMIN_ALLOWED_ROUTES = new Set<ScreenName>(['hostDashboard', 'adminUsers', 'adminApprovals', 'adminBookings']);
 
 function HostBottomTabs({ active, navigate, admin = false }: { active: string; navigate: (screen: ScreenName) => void; admin?: boolean }) {
   const insets = useSafeAreaInsets();
   const tabs: { label: string; icon: keyof typeof Ionicons.glyphMap; screen: ScreenName; key: string }[] = admin ? [
-    { label: 'Dashboard', icon: 'grid-outline', screen: 'hostDashboard', key: 'hostDashboard' },
-    { label: 'Approvals', icon: 'checkmark-done-outline', screen: 'adminApprovals', key: 'adminApprovals' },
+    { label: 'Overview', icon: 'grid-outline', screen: 'hostDashboard', key: 'hostDashboard' },
+    { label: 'Applications', icon: 'person-add-outline', screen: 'adminApprovals', key: 'adminApprovals' },
     { label: 'Users', icon: 'people-outline', screen: 'adminUsers', key: 'adminUsers' },
-    { label: 'Messages', icon: 'mail-outline', screen: 'messages', key: 'messages' },
-    { label: 'Profile', icon: 'person-outline', screen: 'hostProfile', key: 'hostProfile' },
+    { label: 'Bookings', icon: 'calendar-outline', screen: 'adminBookings', key: 'adminBookings' },
   ] : [
     { label: 'Dashboard', icon: 'grid-outline', screen: 'hostDashboard', key: 'hostDashboard' },
     { label: 'Insights', icon: 'stats-chart-outline', screen: 'hostInsights', key: 'hostInsights' },
@@ -55,13 +56,20 @@ function HostBottomTabs({ active, navigate, admin = false }: { active: string; n
 }
 
 export default function App() {
+  const [fontsLoaded, fontError] = useFonts({
+    'CeraPro-Medium': require('./assets/fonts/Cera Pro Medium.ttf'),
+  });
   const [screen, setScreen] = useState<ScreenName>('onboarding');
   const [history, setHistory] = useState<ScreenName[]>([]);
   const [role, setRole] = useState<UserRole>('guest');
   const [hasHostAccess, setHasHostAccess] = useState(false);
+  const [userId, setUserId] = useState('demo-guest-001');
   const [userName, setUserName] = useState('Benedict');
   const [userEmail, setUserEmail] = useState('guest@bookinn.demo');
   const [property, setProperty] = useState<Property>(properties[0]);
+  const [availableProperties, setAvailableProperties] = useState<Property[]>(properties);
+  const [selectedRoomTypeId, setSelectedRoomTypeId] = useState<string | undefined>(undefined);
+  const [hostApplications, setHostApplications] = useState(initialHostApplications);
   const [savedIds, setSavedIds] = useState<string[]>(['BK-002']);
   const [searchFilters, setSearchFilters] = useState<SearchFilters>({ kind: 'All', minPrice: '', maxPrice: '', rating: 'Any', amenities: [] });
   const [booking, setBooking] = useState<BookingDetails>(() => {
@@ -79,6 +87,10 @@ export default function App() {
 
   const navigate = useCallback((next: ScreenName) => {
     if (next === 'notifications') setUnreadNotifications(0);
+    if (role === 'admin' && HOST_ROUTES.has(next) && !ADMIN_ALLOWED_ROUTES.has(next)) {
+      setScreen('hostDashboard');
+      return;
+    }
     if (HOST_ROUTES.has(next) && role === 'guest' && !hasHostAccess) {
       setScreen('home');
       return;
@@ -104,20 +116,36 @@ export default function App() {
 
   const toggleSave = (id: string) => setSavedIds((old) => old.includes(id) ? old.filter((saved) => saved !== id) : [...old, id]);
   const updateBooking = (patch: Partial<BookingDetails>) => setBooking((old) => ({ ...old, ...patch }));
+  const selectProperty = (nextProperty: Property) => {
+    setProperty(nextProperty);
+    setSelectedRoomTypeId(undefined);
+    setBooking((old) => ({ ...old, selectedRoomTypeId: undefined }));
+  };
+  const createListing = (nextProperty: Property) => {
+    setAvailableProperties((old) => [nextProperty, ...old]);
+    setProperty(nextProperty);
+    setSelectedRoomTypeId(nextProperty.roomTypes?.[0]?.id);
+  };
+  const resolveHostApplication = (id: string, status: HostApplicationStatus) => {
+    setHostApplications((old) => old.map((application) => application.id === id ? { ...application, status } : application));
+  };
 
   const handleSignIn = async (email: string, password: string) => {
-    const session = await signInDemo(email, password);
+    const approvedHostEmails = hostApplications.filter((application) => application.status === 'Approved').map((application) => application.email);
+    const session = await signInDemo(email, password, approvedHostEmails);
     setRole(session.role);
     setHasHostAccess(session.hasHostAccess);
+    setUserId(session.id);
     setUserName(session.name);
     setUserEmail(session.email);
     setHistory([]);
-    setScreen(session.role === 'admin' ? 'hostDashboard' : 'home');
+    setScreen(session.role === 'admin' || session.role === 'host' ? 'hostDashboard' : 'home');
   };
 
   const handleSignUp = (name: string, email: string) => {
     setRole('guest');
     setHasHostAccess(false);
+    setUserId(`demo-guest-${email.trim().toLowerCase()}`);
     setUserName(name.split(' ')[0]);
     setUserEmail(email);
     setHistory([]);
@@ -129,13 +157,19 @@ export default function App() {
     checkIn.setDate(checkIn.getDate() + 7);
     const checkOut = new Date(checkIn);
     checkOut.setDate(checkOut.getDate() + 4);
-    setBooking({ checkIn: checkIn.toDateString(), checkOut: checkOut.toDateString(), guests: 2, paymentMethod: 'Mobile Money' });
+    setBooking({ checkIn: checkIn.toDateString(), checkOut: checkOut.toDateString(), guests: 2, paymentMethod: 'Mobile Money', selectedRoomTypeId });
     navigate('booking');
   };
 
   const completeBooking = () => {
     const id = `BOOKING-${Date.now()}`;
     setStays((old) => [...old, { id, propertyId: property.id, checkIn: booking.checkIn, checkOut: booking.checkOut, reviewed: false }]);
+    if (booking.selectedRoomTypeId) {
+      const updatedProperty = { ...property, roomTypes: property.roomTypes?.map((room) => room.id === booking.selectedRoomTypeId ? { ...room, availableUnits: Math.max(0, room.availableUnits - 1) } : room) };
+      updatedProperty.rooms = updatedProperty.roomTypes?.reduce((sum, room) => sum + room.availableUnits, 0) ?? updatedProperty.rooms;
+      setProperty(updatedProperty);
+      setAvailableProperties((old) => old.map((item) => item.id === updatedProperty.id ? updatedProperty : item));
+    }
     setActiveReviewBookingId(id);
     setBookingConfirmed(true);
   };
@@ -146,7 +180,7 @@ export default function App() {
     const checkout = new Date(stay.checkOut);
     checkout.setHours(0, 0, 0, 0);
     return !stay.reviewed && Number.isFinite(checkout.getTime()) && checkout <= today;
-  }).map((stay) => ({ id: stay.id, property: properties.find((p) => p.id === stay.propertyId) ?? property, checkOut: stay.checkOut })), [stays, property]);
+  }).map((stay) => ({ id: stay.id, property: availableProperties.find((p) => p.id === stay.propertyId) ?? property, checkOut: stay.checkOut })), [stays, property, availableProperties]);
   useEffect(() => {
     if (screen === 'notifications' && reviewRequests.length) {
       setReadReviewNotificationIds((old) => Array.from(new Set([...old, ...reviewRequests.map((request) => request.id)])));
@@ -166,14 +200,20 @@ export default function App() {
   const canReview = !!activeReviewBookingId && reviewRequests.some((request) => request.id === activeReviewBookingId);
 
   const common = {
-    navigate, goBack, property, onSelectProperty: setProperty, savedIds,
+    navigate, goBack, property, onSelectProperty: selectProperty, savedIds, availableProperties, selectedRoomTypeId,
+    onSelectRoomType: (id: string) => {
+      const room = property.roomTypes?.find((item) => item.id === id);
+      setSelectedRoomTypeId(id);
+      updateBooking({ selectedRoomTypeId: id, guests: room?.capacity ? Math.min(booking.guests, room.capacity) : booking.guests });
+    },
     onToggleSave: toggleSave, booking, updateBooking,
     onBookingComplete: completeBooking, searchFilters, onApplyFilters: setSearchFilters,
-    currentRole: role, userName, userEmail, onSetRole: setRole, hasHostAccess,
+    currentRole: role, currentUserId: userId, userName, userEmail, onSetRole: setRole, hasHostAccess,
     notificationsCount: unreadNotifications + unreadReviewNotifications,
     bookingConfirmed, onCloseBookingSuccess: () => setBookingConfirmed(false),
     onViewTicket: () => { setBookingConfirmed(false); navigate('ticket'); },
     canReview, onReviewSubmitted,
+    onCreateListing: createListing, hostApplications, onResolveHostApplication: resolveHostApplication,
   };
 
   let content: React.ReactNode;
@@ -216,8 +256,11 @@ export default function App() {
 
   const guestTab = role === 'guest' ? TAB_GUEST[screen] : undefined;
   const hostScreenList = ['hostDashboard', 'hostListings', 'hostInsights', 'messages', 'hostProfile'];
-  const adminScreenList = ['hostDashboard', 'adminApprovals', 'adminUsers', 'adminBookings', 'hostInsights', 'messages', 'hostProfile'];
+  const adminScreenList = ['hostDashboard', 'adminApprovals', 'adminUsers', 'adminBookings'];
   const showHostTabs = role === 'host' && hostScreenList.includes(screen) || role === 'admin' && adminScreenList.includes(screen);
+
+  if (fontError) throw fontError;
+  if (!fontsLoaded) return null;
 
   return (
     <SafeAreaProvider>

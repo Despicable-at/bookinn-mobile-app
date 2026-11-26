@@ -27,7 +27,9 @@
         {
           "photosPermission": "Allow BookInn to access your photos so you can add property images."
         }
-      ]
+      ],
+      "expo-font",
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "tsconfigPaths": true

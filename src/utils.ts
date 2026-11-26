@@ -1,4 +1,4 @@
-import type { Property, SearchFilters } from './types';
+import type { Property, RoomType, SearchFilters } from './types';
 
 export function filterProperties(
   propertyList: Property[],
@@ -34,4 +34,18 @@ export function calculateBookingTotal(pricePerNight: number, nights: number, fee
   const safeNights = Number.isFinite(nights) && nights > 0 ? Math.ceil(nights) : 1;
   const safeFees = Number.isFinite(fees) && fees >= 0 ? fees : 0;
   return safePrice * safeNights + safeFees;
+}
+
+/** Calculates the accommodation charge. Yearly room rates are billed in whole 365-day periods. */
+export function calculateRoomCharge(roomType: RoomType | undefined, fallbackDailyPrice: number, nights: number): number {
+  const safeNights = Number.isFinite(nights) && nights > 0 ? Math.ceil(nights) : 0;
+  if (!safeNights) return 0;
+  if (!roomType) return Math.max(0, fallbackDailyPrice) * safeNights;
+  const units = roomType.pricePeriod === 'year' ? Math.max(1, Math.ceil(safeNights / 365)) : safeNights;
+  return Math.max(0, roomType.price) * units;
+}
+
+export function getRoomRateLabel(roomType?: RoomType): string {
+  if (!roomType) return 'per night';
+  return roomType.pricePeriod === 'year' ? 'per year' : 'per night';
 }

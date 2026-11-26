@@ -9,6 +9,32 @@ export type ScreenName =
   | 'hostDashboard' | 'hostListings' | 'createListing' | 'messages'
   | 'hostInsights' | 'hostSettings' | 'hostProfile' | 'adminUsers' | 'adminApprovals' | 'adminBookings';
 
+export type RoomPricePeriod = 'night' | 'year';
+
+export type RoomType = {
+  id: string;
+  name: string;
+  description: string;
+  capacity?: number;
+  price: number;
+  pricePeriod: RoomPricePeriod;
+  availableUnits: number;
+  amenities: string[];
+  photos: string[];
+};
+
+export type HostApplicationStatus = 'Pending' | 'Approved' | 'Rejected';
+export type HostApplication = {
+  id: string;
+  applicantName: string;
+  email: string;
+  phone: string;
+  businessName: string;
+  propertyTypes: string[];
+  submittedAt: string;
+  status: HostApplicationStatus;
+};
+
 export type Property = {
   id: string;
   name: string;
@@ -25,6 +51,10 @@ export type Property = {
   featured?: boolean;
   description: string;
   amenities: string[];
+  photos?: string[];
+  roomTypes?: RoomType[];
+  hostId?: string;
+  status?: 'Published' | 'Draft' | 'Pending';
 };
 
 export type SearchFilters = {
@@ -40,4 +70,5 @@ export type BookingDetails = {
   checkOut: string;
   guests: number;
   paymentMethod: string;
+  selectedRoomTypeId?: string;
 };

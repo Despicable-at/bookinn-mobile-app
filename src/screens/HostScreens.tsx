@@ -15,7 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { theme } from '../theme';
 import { properties } from '../data';
-import type { ScreenName, UserRole } from '../types';
+import type { HostApplication, HostApplicationStatus, Property, RoomPricePeriod, RoomType, ScreenName, UserRole } from '../types';
 import {
   AppText,
   Chip,
@@ -29,18 +29,24 @@ import {
   SurfaceCard,
   TopBar,
   propertyImages,
+  propertyImageSource,
 } from '../components/UI';
 
 export type HostProps = {
   navigate: (screen: ScreenName) => void;
   goBack: () => void;
   currentRole: UserRole;
+  currentUserId?: string;
   userName: string;
   userEmail?: string;
   onSetRole?: (role: UserRole) => void;
+  availableProperties?: Property[];
+  onCreateListing?: (property: Property) => void;
+  hostApplications?: HostApplication[];
+  onResolveHostApplication?: (id: string, status: HostApplicationStatus) => void;
 };
 
-export function HostDashboardScreen({ navigate, currentRole, userName }: HostProps) {
+export function HostDashboardScreen({ navigate, currentRole, userName, hostApplications, availableProperties }: HostProps) {
   const isAdmin = currentRole === 'admin';
   const [period, setPeriod] = useState('Monthly');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -53,9 +59,10 @@ export function HostDashboardScreen({ navigate, currentRole, userName }: HostPro
   const drawerItems: { label: string; icon: keyof typeof Ionicons.glyphMap; screen: ScreenName }[] = [
     { label: 'Dashboard', icon: 'grid-outline', screen: 'hostDashboard' },
     { label: 'Insights', icon: 'bulb-outline', screen: 'hostInsights' },
-    { label: 'Messages', icon: 'mail-outline', screen: 'messages' },
     { label: 'My listings', icon: 'home-outline', screen: 'hostListings' },
+    { label: 'Messages', icon: 'mail-outline', screen: 'messages' },
   ];
+  if (isAdmin) return <AdminPlatformDashboardScreen navigate={navigate} userName={userName} hostApplications={hostApplications} availableProperties={availableProperties} />;
   const openDrawerItem = (destination: ScreenName) => { setMenuOpen(false); navigate(destination); };
   return (
     <ScreenShell bottom>
@@ -64,17 +71,11 @@ export function HostDashboardScreen({ navigate, currentRole, userName }: HostPro
         <View style={{ flex: 1 }}><AppText size={17} weight="800">Dashboard</AppText></View>
         <Pressable style={styles.notificationButton} onPress={() => navigate('messages')} accessibilityLabel="Notifications"><Ionicons name="notifications-outline" size={20} color={theme.colors.ink} /><View style={styles.notificationBadge}><AppText size={8} weight="800" color="#FFFFFF">12</AppText></View></Pressable>
       </View>
-      <View style={styles.welcomeLine}><View><AppText size={12} color={theme.colors.muted}>Welcome {isAdmin ? 'Administrator' : userName}!</AppText></View><View style={styles.hostAvatar}><AppText size={13} weight="800" color="#FFFFFF">{isAdmin ? 'A' : userName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</AppText></View></View>
+      <View style={styles.welcomeLine}><View><AppText size={12} color={theme.colors.muted}>Welcome {userName}!</AppText></View><View style={styles.hostAvatar}><AppText size={13} weight="800" color="#FFFFFF">{userName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</AppText></View></View>
       <View style={styles.statsGrid}>
-        {isAdmin ? <>
-          <StatCard label="Units" value="186" icon="home-city-outline" change="Available listings" />
-          <StatCard label="Bookings" value="386" icon="calendar-check-outline" change="This month" />
-        </> : <>
-          <StatCard label="Units" value="10" icon="home-city-outline" change="Total units available" />
-          <StatCard label="Booking" value="3" icon="calendar-check-outline" change="This month" />
-        </>}
+        <StatCard label="Units" value="10" icon="home-city-outline" change="Total units available" />
+        <StatCard label="Booking" value="3" icon="calendar-check-outline" change="This month" />
       </View>
-      {isAdmin ? <SurfaceCard style={{ marginTop: 15, padding: 13 }}><AppText size={14} weight="700">Administration</AppText><View style={styles.adminActions}>{[['Property approvals', 'adminApprovals', 'checkmark-done-outline'], ['User management', 'adminUsers', 'people-outline'], ['Bookings', 'adminBookings', 'calendar-outline']].map(([label, destination, icon]) => <Pressable key={label} style={styles.adminAction} onPress={() => navigate(destination as ScreenName)}><Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={19} color={theme.colors.primaryDark} /><AppText size={10} weight="600" center>{label}</AppText></Pressable>)}</View></SurfaceCard> : null}
       <SurfaceCard style={{ marginTop: 14 }}>
         <View style={styles.chartHeading}><View><AppText size={15} weight="700">Revenue Overview</AppText><AppText size={10} color={theme.colors.muted}>Your earnings at a glance</AppText></View><Pressable style={styles.monthSelect} onPress={() => setPeriod(period === 'Monthly' ? 'Weekly' : 'Monthly')}><Ionicons name="calendar-outline" size={13} color={theme.colors.muted} /><AppText size={10} weight="600">{period}</AppText><Ionicons name="chevron-down" size={13} /></Pressable></View>
         <View style={styles.revenueRow}><AppText size={24} weight="800" color={theme.colors.primaryDark}>₵120,400</AppText><View style={styles.growthPill}><AppText size={9} weight="700" color={theme.colors.primaryDark}>+20%</AppText></View><AppText size={9} color={theme.colors.muted}>from last month</AppText></View>
@@ -111,47 +112,134 @@ export function HostDashboardScreen({ navigate, currentRole, userName }: HostPro
   );
 }
 
-export function HostListingsScreen({ navigate, goBack }: HostProps) {
+export function AdminPlatformDashboardScreen({ navigate, userName, hostApplications = [], availableProperties = properties }: { navigate: (screen: ScreenName) => void; userName: string; hostApplications?: HostApplication[]; availableProperties?: Property[] }) {
+  return (
+    <ScreenShell bottom>
+      <View style={styles.dashHeader}><View style={{ flex: 1 }}><AppText size={17} weight="800">Platform dashboard</AppText><AppText size={10} color={theme.colors.muted}>BookInn administration</AppText></View><View style={styles.hostAvatar}><AppText size={13} weight="800" color="#FFFFFF">{userName.slice(0, 1).toUpperCase()}</AppText></View></View>
+      <View style={styles.welcomeLine}><View><AppText size={12} color={theme.colors.muted}>Welcome back,</AppText><AppText size={20} weight="800">BookInn Admin</AppText></View><View style={styles.applicationCount}><AppText size={10} color={theme.colors.primaryDark} weight="800">Platform-wide</AppText></View></View>
+      <View style={styles.statsGrid}>
+        <StatCard label="Registered users" value="1,240" icon="account-group-outline" change="Across the platform" />
+        <StatCard label="Approved hosts" value={String(85 + hostApplications.filter((item) => item.status === 'Approved').length)} icon="account-check-outline" change="Operating businesses" />
+        <StatCard label="Total bookings" value="386" icon="calendar-check-outline" change="All properties" />
+        <StatCard label="Active properties" value={String(availableProperties.filter((item) => item.status !== 'Draft').length)} icon="home-city-outline" change="Across all hosts" />
+      </View>
+      <SurfaceCard style={{ marginTop: 14, padding: 13 }}>
+        <View style={styles.chartHeading}><View><AppText size={14} weight="700">Platform revenue</AppText><AppText size={9} color={theme.colors.muted}>Total BookInn service revenue</AppText></View><View style={styles.statusPill}><AppText size={9} color={theme.colors.primaryDark} weight="700">This month</AppText></View></View>
+        <View style={styles.revenueRow}><AppText size={24} weight="800" color={theme.colors.primaryDark}>₵84,200</AppText><View style={styles.growthPill}><AppText size={9} weight="700" color={theme.colors.primaryDark}>+8%</AppText></View><AppText size={9} color={theme.colors.muted}>month on month</AppText></View>
+        <View style={styles.chartArea}>{[32, 46, 41, 63, 55, 74, 68, 85, 76, 92, 88, 100].map((height, index) => <View key={index} style={styles.barGroup}><View style={[styles.bar, { height: `${height}%`, width: '78%' }]} /></View>)}</View>
+        <AppText size={9} color={theme.colors.muted} style={{ marginTop: 8 }}>Sample platform-wide metrics for this demo.</AppText>
+      </SurfaceCard>
+      <SectionHeading title="Administration" />
+      <View style={styles.adminActions}>
+        {[
+          ['Host applications', 'adminApprovals', 'person-add-outline'],
+          ['User accounts', 'adminUsers', 'people-outline'],
+          ['All bookings', 'adminBookings', 'calendar-outline'],
+        ].map(([label, route, icon]) => <Pressable key={route} style={styles.adminAction} onPress={() => navigate(route as ScreenName)}><Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={20} color={theme.colors.primaryDark} /><AppText size={10} weight="700" center>{label}</AppText></Pressable>)}
+      </View>
+      <SurfaceCard style={{ marginTop: 14, padding: 13 }}><AppText size={13} weight="700">Host approval queue</AppText><AppText size={10} color={theme.colors.muted} style={{ marginTop: 4 }}>Review applications submitted on the BookInn website before an applicant is granted host access.</AppText><PrimaryButton title={`Review ${hostApplications.filter((item) => item.status === 'Pending').length} pending applications`} onPress={() => navigate('adminApprovals')} style={{ marginTop: 12 }} /></SurfaceCard>
+      <PageFooterSpace />
+    </ScreenShell>
+  );
+}
+
+export function HostListingsScreen({ navigate, goBack, availableProperties, currentUserId }: HostProps) {
   const [filter, setFilter] = useState('All');
-  const listings = properties.slice(0, 3).map((property, index) => ({ ...property, status: index === 2 ? 'Draft' : 'Published' }))
-    .filter((property) => filter === 'All' || property.status === filter);
+  const source = (availableProperties ?? properties).filter((property) => !currentUserId || property.hostId === currentUserId);
+  const listings = source.map((property, index) => ({
+    ...property,
+    status: property.status ?? (index === 2 ? 'Draft' : 'Published'),
+  })).filter((property) => filter === 'All' || property.status === filter);
   return (
     <ScreenShell bottom>
       <TopBar title="My listings" onBack={goBack} right={<Pressable onPress={() => navigate('createListing')}><Ionicons name="add-circle-outline" size={24} color={theme.colors.primaryDark} /></Pressable>} />
       <View style={styles.filterRow}>{['All', 'Published', 'Draft'].map((f) => <Chip key={f} label={f} active={filter === f} onPress={() => setFilter(f)} />)}</View>
       {listings.map((p) => <SurfaceCard key={p.id} style={{ padding: 10, marginBottom: 12 }}>
-        <Image source={propertyImages[p.image]} style={styles.listingImage} />
+        <Image source={propertyImageSource(p)} style={styles.listingImage} />
         <View style={styles.listingLine}><View style={{ flex: 1 }}><AppText size={14} weight="700">{p.name}</AppText><AppText size={10} color={theme.colors.muted}>{p.area}</AppText></View><View style={[styles.statusPill, { backgroundColor: p.status === 'Draft' ? '#FFF2D2' : theme.colors.primaryPale }]}><AppText size={10} weight="700" color={p.status === 'Draft' ? '#A97815' : theme.colors.primaryDark}>{p.status}</AppText></View></View>
-        <View style={styles.listingMeta}><AppText size={11} color={theme.colors.muted}>₵{p.price} / day</AppText><AppText size={11} color={theme.colors.muted}>· {p.rooms} rooms</AppText><AppText size={11} color={theme.colors.muted}>· {p.rating} ★</AppText></View>
+        <View style={styles.listingMeta}><AppText size={11} color={theme.colors.muted}>From ₵{p.price.toLocaleString()}</AppText><AppText size={11} color={theme.colors.muted}>· {p.roomTypes?.length ?? 0} room types</AppText><AppText size={11} color={theme.colors.muted}>· {p.rooms} units</AppText></View>
+        {p.roomTypes?.slice(0, 2).map((room) => <View key={room.id} style={styles.roomMiniRow}><AppText size={10} weight="600" style={{ flex: 1 }}>{room.name}</AppText><AppText size={10} color={theme.colors.primaryDark} weight="700">₵{room.price.toLocaleString()} / {room.pricePeriod === 'year' ? 'year' : 'night'} · {room.availableUnits} units</AppText></View>)}
         <Divider />
-        <View style={{ flexDirection: 'row', gap: 9 }}><PrimaryButton title="Edit listing" secondary onPress={() => navigate('createListing')} style={{ flex: 1, minHeight: 40 }} /><PrimaryButton title="View bookings" onPress={() => navigate('hostInsights')} style={{ flex: 1, minHeight: 40 }} /></View>
+        <View style={{ flexDirection: 'row', gap: 9 }}><PrimaryButton title="Edit listing" secondary onPress={() => Alert.alert('Edit listing', 'Editing existing listings will be connected to the listing API in the next integration phase.')} style={{ flex: 1, minHeight: 40 }} /><PrimaryButton title="View bookings" onPress={() => navigate('hostInsights')} style={{ flex: 1, minHeight: 40 }} /></View>
       </SurfaceCard>)}
+      {!listings.length ? <SurfaceCard style={{ padding: 18 }}><AppText size={12} color={theme.colors.muted}>There are no listings in this category yet.</AppText></SurfaceCard> : null}
       <PrimaryButton title="Add a property" onPress={() => navigate('createListing')} style={{ marginTop: 4 }} />
       <PageFooterSpace />
     </ScreenShell>
   );
 }
 
-export function CreateListingScreen({ navigate, goBack }: HostProps) {
+type RoomDraft = {
+  name: string;
+  description: string;
+  capacity: string;
+  price: string;
+  pricePeriod: RoomPricePeriod;
+  availableUnits: string;
+  amenities: string[];
+  photos: string[];
+};
+
+const emptyRoomDraft = (): RoomDraft => ({ name: '', description: '', capacity: '', price: '', pricePeriod: 'night', availableUnits: '1', amenities: [], photos: [] });
+const roomAmenityOptions = ['Air conditioning', 'Wi-Fi', 'Private bathroom', 'TV', 'Kitchenette', 'Study desk', 'Wardrobe', 'Breakfast', 'Balcony', 'Laundry', 'Power backup', 'Security'];
+
+export function CreateListingScreen({ navigate, goBack, onCreateListing, currentUserId }: HostProps) {
   const [kind, setKind] = useState('Apartment');
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
-  const [price, setPrice] = useState('');
-  const [rooms, setRooms] = useState('1');
   const [baths, setBaths] = useState('1');
   const [mapAddress, setMapAddress] = useState('');
   const [area, setArea] = useState('');
   const [description, setDescription] = useState('');
   const [imageUris, setImageUris] = useState<string[]>([]);
   const [amenities, setAmenities] = useState<string[]>(['High speed internet']);
+  const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
+  const [roomDraft, setRoomDraft] = useState<RoomDraft>(emptyRoomDraft);
   const [created, setCreated] = useState(false);
   const amenityOptions = ['High speed internet', 'Air conditioning', 'Security', 'Kitchen', 'Power backup'];
   const toggleAmenity = (value: string) => setAmenities((old) => old.includes(value) ? old.filter((v) => v !== value) : [...old, value]);
-  const pickImages = async () => {
+  const toggleRoomAmenity = (value: string) => setRoomDraft((old) => ({ ...old, amenities: old.amenities.includes(value) ? old.amenities.filter((v) => v !== value) : [...old.amenities, value] }));
+  const choosePhotos = async (target: 'property' | 'room') => {
+    const remaining = target === 'property' ? 8 - imageUris.length : 6 - roomDraft.photos.length;
+    if (remaining <= 0) { Alert.alert('Photo limit reached', target === 'property' ? 'A property can have up to 8 general photos.' : 'Each room type can have up to 6 photos.'); return; }
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) { Alert.alert('Permission needed', 'Allow BookInn to access photos so you can add property images.'); return; }
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 8, quality: 0.8 });
-    if (!result.canceled) setImageUris((old) => [...old, ...result.assets.map((asset) => asset.uri)].slice(0, 8));
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: remaining, quality: 0.8 });
+    if (result.canceled) return;
+    const selected = result.assets.map((asset) => asset.uri);
+    if (target === 'property') setImageUris((old) => [...old, ...selected].slice(0, 8));
+    else setRoomDraft((old) => ({ ...old, photos: [...old.photos, ...selected].slice(0, 6) }));
+  };
+  const addRoomType = () => {
+    const price = Number(roomDraft.price);
+    const units = Number(roomDraft.availableUnits);
+    const capacity = roomDraft.capacity.trim() ? Number(roomDraft.capacity) : undefined;
+    if (!roomDraft.name.trim() || !Number.isFinite(price) || price <= 0 || !Number.isInteger(units) || units < 1 || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1))) {
+      Alert.alert('Complete room details', 'Enter a room name, a valid price, at least one available unit and a valid occupancy limit (or leave occupancy blank).');
+      return;
+    }
+    const newRoom: RoomType = {
+      id: `ROOM-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      name: roomDraft.name.trim(), description: roomDraft.description.trim(), capacity,
+      price, pricePeriod: roomDraft.pricePeriod, availableUnits: units,
+      amenities: roomDraft.amenities, photos: roomDraft.photos,
+    };
+    setRoomTypes((old) => [...old, newRoom]);
+    setRoomDraft(emptyRoomDraft());
+  };
+  const submitListing = () => {
+    if (!name.trim() || !location.trim()) { Alert.alert('Property details required', 'Enter the property name and location before creating the listing.'); return; }
+    if (!roomTypes.length) { Alert.alert('Add a room or unit type', 'Add at least one room type with its own price and available quantity before creating the property.'); return; }
+    const nextProperty: Property = {
+      id: `BK-${Date.now()}`, name: name.trim(), area: location.trim(), location: mapAddress.trim() || location.trim(),
+      price: roomTypes[0].price, rating: 0, reviews: 0,
+      rooms: roomTypes.reduce((sum, room) => sum + room.availableUnits, 0), baths: Number(baths) || 0,
+      sqft: Number(area) || 0, kind, image: 0, description: description.trim(), amenities,
+      photos: imageUris, roomTypes, hostId: currentUserId ?? 'demo-host-001', status: 'Published',
+    };
+    onCreateListing?.(nextProperty);
+    setCreated(true);
+    Alert.alert('Listing created', `${nextProperty.name} has been added with ${roomTypes.length} room type${roomTypes.length === 1 ? '' : 's'}.`, [{ text: 'View listings', onPress: () => navigate('hostListings') }]);
   };
   return (
     <ScreenShell>
@@ -163,22 +251,48 @@ export function CreateListingScreen({ navigate, goBack }: HostProps) {
       <InputField label="Property location" icon="location-outline" value={location} onChangeText={setLocation} placeholder="Community, city" />
       <InputField label="Google Maps address" icon="map-outline" value={mapAddress} onChangeText={setMapAddress} placeholder="Paste map address or location link" />
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <InputField label="Price per day (₵)" value={price} onChangeText={setPrice} placeholder="0" keyboardType="numeric" containerStyle={{ flex: 1 }} />
-        <InputField label="Rooms available" value={rooms} onChangeText={setRooms} placeholder="0" keyboardType="numeric" containerStyle={{ flex: 1 }} />
-      </View>
-      <View style={{ flexDirection: 'row', gap: 10 }}>
         <InputField label="Property area (sqft)" value={area} onChangeText={setArea} placeholder="0" keyboardType="numeric" containerStyle={{ flex: 1 }} />
-        <InputField label="Bathrooms" value={baths} onChangeText={setBaths} placeholder="0" keyboardType="numeric" containerStyle={{ flex: 1 }} />
+        <InputField label="Bathrooms (general)" value={baths} onChangeText={setBaths} placeholder="0" keyboardType="numeric" containerStyle={{ flex: 1 }} />
       </View>
       <SectionHeading title="Property images" />
-      <Pressable style={styles.uploadBox} onPress={pickImages}><Ionicons name="cloud-upload-outline" size={29} color={theme.colors.primaryDark} /><AppText size={12} weight="700" style={{ marginTop: 7 }}>Tap to add property images</AppText><AppText size={10} color={theme.colors.muted}>Choose up to 8 photos from your device</AppText></Pressable>
+      <AppText size={10} color={theme.colors.muted} style={{ marginBottom: 9 }}>These are general photos for the overall property. Room photos are added separately below.</AppText>
+      <Pressable style={styles.uploadBox} onPress={() => choosePhotos('property')}><Ionicons name="cloud-upload-outline" size={29} color={theme.colors.primaryDark} /><AppText size={12} weight="700" style={{ marginTop: 7 }}>Tap to add property images</AppText><AppText size={10} color={theme.colors.muted}>Choose up to 8 photos from your device</AppText></Pressable>
       {imageUris.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 10 }}>{imageUris.map((uri, index) => <View key={`${uri}${index}`}><Image source={{ uri }} style={{ width: 86, height: 78, borderRadius: 10 }} /><Pressable onPress={() => setImageUris((old) => old.filter((_, i) => i !== index))} style={styles.removeImage}><Ionicons name="close" size={12} color="#FFFFFF" /></Pressable></View>)}</ScrollView> : null}
       <SectionHeading title="Description" />
-      <View style={styles.descriptionBox}><TextInput value={description} onChangeText={setDescription} placeholder="Describe your property..." placeholderTextColor={theme.colors.muted} multiline textAlignVertical="top" style={{ minHeight: 115, fontSize: 13, color: theme.colors.ink }} /></View>
-      <SectionHeading title="Amenities available" />
+      <View style={styles.descriptionBox}><TextInput value={description} onChangeText={setDescription} placeholder="Describe the property and its surroundings..." placeholderTextColor={theme.colors.muted} multiline textAlignVertical="top" style={{ minHeight: 100, fontSize: 13, color: theme.colors.ink }} /></View>
+      <SectionHeading title="Property amenities" />
       <View style={styles.filterRow}>{amenityOptions.map((a) => <Chip key={a} label={a} active={amenities.includes(a)} onPress={() => toggleAmenity(a)} />)}</View>
-      {created ? <AppText size={12} color={theme.colors.primaryDark} style={{ marginVertical: 10 }}>Demo listing saved locally. Connect the listing API to publish it.</AppText> : null}
-      <PrimaryButton title="Create new listing" onPress={() => setCreated(true)} style={{ marginTop: 22 }} />
+
+      <View style={styles.roomSectionHeading}><View style={{ flex: 1 }}><AppText size={16} weight="800">Room types / units</AppText><AppText size={10} color={theme.colors.muted}>Create each bookable room, suite or unit with its own price and quantity.</AppText></View><View style={styles.roomCountPill}><AppText size={10} weight="800" color={theme.colors.primaryDark}>{roomTypes.length} added</AppText></View></View>
+      <SurfaceCard style={{ padding: 12, marginBottom: 12 }}>
+        <AppText size={13} weight="700">Add a room or unit type</AppText>
+        <InputField label="Room / unit type name" icon="bed-outline" value={roomDraft.name} onChangeText={(value) => setRoomDraft((old) => ({ ...old, name: value }))} placeholder="e.g. 2-in-1 shared room, Deluxe suite" />
+        <View style={styles.roomFieldRow}>
+          <View style={{ flex: 1 }}><InputField label="Maximum occupants" value={roomDraft.capacity} onChangeText={(value) => setRoomDraft((old) => ({ ...old, capacity: value }))} placeholder="Leave blank if not applicable" keyboardType="number-pad" /></View>
+          <View style={{ flex: 1 }}><InputField label="Available units" value={roomDraft.availableUnits} onChangeText={(value) => setRoomDraft((old) => ({ ...old, availableUnits: value }))} placeholder="e.g. 3" keyboardType="number-pad" /></View>
+        </View>
+        <InputField label="Price (₵)" icon="cash-outline" value={roomDraft.price} onChangeText={(value) => setRoomDraft((old) => ({ ...old, price: value }))} placeholder="Enter this room type's price" keyboardType="numeric" />
+        <AppText size={10} weight="700" style={{ marginBottom: 7 }}>How is this room charged?</AppText>
+        <View style={styles.pricePeriodRow}>
+          {([{ key: 'night', label: 'Per day / night', icon: 'moon-outline' }, { key: 'year', label: 'Per year', icon: 'calendar-outline' }] as const).map((option) => <Pressable key={option.key} onPress={() => setRoomDraft((old) => ({ ...old, pricePeriod: option.key }))} style={[styles.pricePeriodOption, roomDraft.pricePeriod === option.key && styles.pricePeriodOptionActive]}><Ionicons name={option.icon} size={15} color={roomDraft.pricePeriod === option.key ? theme.colors.primaryDark : theme.colors.muted} /><AppText size={10} weight="700" color={roomDraft.pricePeriod === option.key ? theme.colors.primaryDark : theme.colors.inkSoft}>{option.label}</AppText></Pressable>)}
+        </View>
+        {roomDraft.pricePeriod === 'year' ? <AppText size={9} color={theme.colors.muted} style={{ marginBottom: 10 }}>Annual room rates are reserved in full 12-month periods.</AppText> : null}
+        <InputField label="Room description" value={roomDraft.description} onChangeText={(value) => setRoomDraft((old) => ({ ...old, description: value }))} placeholder="Describe beds, layout and included services" />
+        <AppText size={10} weight="700" style={{ marginBottom: 8 }}>Room-specific amenities</AppText>
+        <View style={styles.filterRow}>{roomAmenityOptions.map((item) => <Chip key={item} label={item} active={roomDraft.amenities.includes(item)} onPress={() => toggleRoomAmenity(item)} />)}</View>
+        <AppText size={10} weight="700" style={{ marginBottom: 8 }}>Room images</AppText>
+        <Pressable style={styles.roomPhotoButton} onPress={() => choosePhotos('room')}><Ionicons name="images-outline" size={19} color={theme.colors.primaryDark} /><AppText size={11} weight="700" color={theme.colors.primaryDark}>Add photos for this room type</AppText></Pressable>
+        {roomDraft.photos.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 9 }}>{roomDraft.photos.map((uri, index) => <View key={`${uri}-${index}`}><Image source={{ uri }} style={{ width: 76, height: 68, borderRadius: 9 }} /><Pressable onPress={() => setRoomDraft((old) => ({ ...old, photos: old.photos.filter((_, i) => i !== index) }))} style={styles.removeImage}><Ionicons name="close" size={12} color="#FFFFFF" /></Pressable></View>)}</ScrollView> : <AppText size={9} color={theme.colors.muted} style={{ marginTop: 5 }}>Room images are optional, but they help guests compare the available options.</AppText>}
+        <PrimaryButton title="Add room type" icon={<Ionicons name="add" size={17} color="#FFFFFF" />} onPress={addRoomType} style={{ marginTop: 15 }} />
+      </SurfaceCard>
+      {roomTypes.map((room) => <SurfaceCard key={room.id} style={{ padding: 11, marginBottom: 9 }}>
+        <View style={styles.roomSavedHeader}><View style={{ flex: 1 }}><AppText size={12} weight="800">{room.name}</AppText><AppText size={9} color={theme.colors.muted}>{room.capacity ? `Up to ${room.capacity} guests` : 'Occupancy not specified'} · {room.availableUnits} available</AppText></View><Pressable onPress={() => setRoomTypes((old) => old.filter((item) => item.id !== room.id))} hitSlop={8}><Ionicons name="trash-outline" size={18} color={theme.colors.danger} /></Pressable></View>
+        <AppText size={13} weight="800" color={theme.colors.primaryDark} style={{ marginTop: 7 }}>₵{room.price.toLocaleString()} / {room.pricePeriod === 'year' ? 'year' : 'night'}</AppText>
+        <AppText size={10} color={theme.colors.muted} style={{ marginTop: 3 }}>{room.amenities.length ? room.amenities.join(' · ') : 'No room amenities selected'}</AppText>
+        {room.photos.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, marginTop: 9 }}>{room.photos.map((uri, index) => <Image key={`${uri}-${index}`} source={{ uri }} style={{ width: 72, height: 60, borderRadius: 8 }} />)}</ScrollView> : null}
+      </SurfaceCard>)}
+      {created ? <AppText size={12} color={theme.colors.primaryDark} style={{ marginVertical: 10 }}>Listing saved locally for this demo.</AppText> : null}
+      <PrimaryButton title="Create new listing" onPress={submitListing} style={{ marginTop: 12, marginBottom: 25 }} />
     </ScreenShell>
   );
 }
@@ -242,26 +356,26 @@ export function AdminUsersScreen({ goBack }: HostProps) {
   );
 }
 
-export function AdminApprovalsScreen({ navigate, goBack }: HostProps) {
-  const [statuses, setStatuses] = useState<Record<string, 'Pending' | 'Approved' | 'Rejected'>>({ 'BK-001': 'Pending', 'BK-003': 'Pending' });
+export function AdminApprovalsScreen({ goBack, hostApplications = [], onResolveHostApplication }: HostProps) {
+  const pending = hostApplications.filter((application) => application.status === 'Pending');
+  const resolved = hostApplications.filter((application) => application.status !== 'Pending');
+  const resolve = (id: string, status: HostApplicationStatus) => {
+    onResolveHostApplication?.(id, status);
+    Alert.alert(status === 'Approved' ? 'Host application approved' : 'Application rejected', status === 'Approved' ? 'This applicant can now be granted host access when they sign in.' : 'The applicant has been marked as rejected.');
+  };
   return (
     <ScreenShell bottom>
-      <TopBar title="Property approvals" onBack={goBack} />
-      <AppText size={19} weight="800">Review new listings</AppText>
-      <AppText size={11} color={theme.colors.muted} style={{ marginTop: 3, marginBottom: 16 }}>Check property details before publishing.</AppText>
-      {properties.slice(0, 3).map((p, index) => {
-        const status = statuses[p.id] ?? (index === 2 ? 'Approved' : 'Pending');
-        return <SurfaceCard key={p.id} style={{ padding: 10, marginBottom: 12 }}>
-          <Image source={propertyImages[p.image]} style={styles.listingImage} />
-          <View style={styles.listingLine}><View style={{ flex: 1 }}><AppText size={14} weight="700">{p.name}</AppText><AppText size={10} color={theme.colors.muted}>{p.location}</AppText></View><View style={[styles.statusPill, { backgroundColor: status === 'Approved' ? theme.colors.primaryPale : status === 'Rejected' ? '#FDEBEC' : '#FFF2D2' }]}><AppText size={9} weight="700" color={status === 'Rejected' ? theme.colors.danger : status === 'Approved' ? theme.colors.primaryDark : '#A97815'}>{status}</AppText></View></View>
-          <AppText size={11} color={theme.colors.muted} style={{ marginTop: 5 }}>₵{p.price} / day · {p.rooms} rooms · {p.kind}</AppText>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-            <PrimaryButton title="Reject" outline onPress={() => setStatuses((old) => ({ ...old, [p.id]: 'Rejected' }))} style={{ flex: 1, minHeight: 40 }} />
-            <PrimaryButton title="Approve" onPress={() => setStatuses((old) => ({ ...old, [p.id]: 'Approved' }))} style={{ flex: 1, minHeight: 40 }} />
-          </View>
-        </SurfaceCard>;
-      })}
-      <AppText size={10} color={theme.colors.muted}>Approval actions are local demo state only; production review needs server-side audit records.</AppText>
+      <TopBar title="Host applications" onBack={goBack} />
+      <View style={styles.adminHeaderLine}><View><AppText size={19} weight="800">Host account approvals</AppText><AppText size={10} color={theme.colors.muted}>Applicants registered through the BookInn website</AppText></View><View style={styles.applicationCount}><AppText size={11} weight="800" color={theme.colors.primaryDark}>{pending.length} pending</AppText></View></View>
+      {pending.length ? pending.map((application) => <SurfaceCard key={application.id} style={{ padding: 12, marginBottom: 11 }}>
+        <View style={styles.adminUserRow}><View style={styles.userCircle}><AppText size={13} weight="800">{application.applicantName.slice(0, 1)}</AppText></View><View style={{ flex: 1 }}><AppText size={13} weight="700">{application.applicantName}</AppText><AppText size={10} color={theme.colors.muted}>{application.email}</AppText></View><View style={[styles.statusPill, { backgroundColor: '#FFF2D2' }]}><AppText size={9} weight="700" color="#A97815">Pending</AppText></View></View>
+        <Divider />
+        <View style={styles.applicationDetails}><AppText size={10} color={theme.colors.muted}>Business / property name</AppText><AppText size={12} weight="700">{application.businessName}</AppText><AppText size={10} color={theme.colors.muted} style={{ marginTop: 7 }}>Property categories</AppText><AppText size={11}>{application.propertyTypes.join(' · ')}</AppText><AppText size={10} color={theme.colors.muted} style={{ marginTop: 7 }}>Phone · Submitted</AppText><AppText size={10}>{application.phone} · {application.submittedAt}</AppText></View>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 13 }}><PrimaryButton title="Reject" outline onPress={() => resolve(application.id, 'Rejected')} style={{ flex: 1, minHeight: 40 }} /><PrimaryButton title="Approve host" onPress={() => resolve(application.id, 'Approved')} style={{ flex: 1, minHeight: 40 }} /></View>
+      </SurfaceCard>) : <SurfaceCard style={{ padding: 16, marginBottom: 12 }}><AppText size={12} weight="700">No pending host applications</AppText><AppText size={10} color={theme.colors.muted} style={{ marginTop: 4 }}>New website host applications will appear here for review.</AppText></SurfaceCard>}
+      <SectionHeading title="Recently reviewed" />
+      {resolved.map((application) => <SurfaceCard key={application.id} style={{ padding: 11, marginBottom: 8 }}><View style={styles.listingLine}><View style={{ flex: 1 }}><AppText size={11} weight="700">{application.applicantName}</AppText><AppText size={9} color={theme.colors.muted}>{application.businessName} · {application.submittedAt}</AppText></View><View style={[styles.statusPill, { backgroundColor: application.status === 'Approved' ? theme.colors.primaryPale : '#FDEBEC' }]}><AppText size={9} weight="700" color={application.status === 'Approved' ? theme.colors.primaryDark : theme.colors.danger}>{application.status}</AppText></View></View></SurfaceCard>)}
+      <AppText size={9} color={theme.colors.muted} style={{ marginTop: 7 }}>Demo approvals update local state only. Production decisions must be saved and enforced by the BookInn server.</AppText>
       <PageFooterSpace />
     </ScreenShell>
   );
@@ -290,10 +404,12 @@ export function AdminBookingsScreen({ goBack }: HostProps) {
   );
 }
 
-export function HostInsightsScreen({ goBack }: HostProps) {
-  const [listingId, setListingId] = useState(properties[0].id);
+export function HostInsightsScreen({ goBack, availableProperties, currentUserId }: HostProps) {
+  const hostListings = (availableProperties ?? properties).filter((property) => !currentUserId || property.hostId === currentUserId);
+  const [listingId, setListingId] = useState(hostListings[0]?.id ?? '');
   const [period, setPeriod] = useState('Monthly');
-  const selectedListing = properties.find((p) => p.id === listingId) ?? properties[0];
+  const selectedListing = hostListings.find((p) => p.id === listingId) ?? hostListings[0];
+  if (!selectedListing) return <ScreenShell bottom><TopBar title="Insights" onBack={goBack} /><View style={styles.emptyAnalytics}><Ionicons name="analytics-outline" size={35} color={theme.colors.muted} /><AppText size={15} weight="800" style={{ marginTop: 12 }}>No listing analytics yet</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 5 }}>Create your first property listing to start seeing bookings, occupancy and revenue insights.</AppText></View></ScreenShell>;
   const bookingRows = [
     { id: 'BK-2026-000042', propertyId: 'BK-001', guest: 'Benedict A.', booked: 'Mar 10, 2026', checkIn: 'Mar 12, 2026', checkOut: 'Mar 16, 2026', status: 'Completed', amount: 2025 },
     { id: 'BK-2026-000039', propertyId: 'BK-001', guest: 'Louise Vuitton', booked: 'Mar 03, 2026', checkIn: 'Mar 20, 2026', checkOut: 'Mar 23, 2026', status: 'Confirmed', amount: 1525 },
@@ -312,9 +428,9 @@ export function HostInsightsScreen({ goBack }: HostProps) {
       <AppText size={19} weight="800">Insights & Analytics</AppText>
       <AppText size={10} color={theme.colors.muted} style={{ marginTop: 3, marginBottom: 13 }}>Performance by property, revenue and reservation history.</AppText>
       <AppText size={11} weight="700" style={{ marginBottom: 8 }}>Select listing</AppText>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingBottom: 13 }}>{properties.map((p) => <Chip key={p.id} label={p.name} active={listingId === p.id} onPress={() => setListingId(p.id)} />)}</ScrollView>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingBottom: 13 }}>{hostListings.map((p) => <Chip key={p.id} label={p.name} active={listingId === p.id} onPress={() => setListingId(p.id)} />)}</ScrollView>
       <SurfaceCard style={{ padding: 12 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Image source={propertyImages[selectedListing.image]} style={styles.insightListingImage} /><View style={{ flex: 1 }}><AppText size={14} weight="700">{selectedListing.name}</AppText><AppText size={10} color={theme.colors.muted}>{selectedListing.area}</AppText><AppText size={10} color={theme.colors.primaryDark} weight="700">₵{selectedListing.price.toLocaleString()} / day</AppText></View><View style={styles.statusPill}><AppText size={9} weight="700" color={theme.colors.primaryDark}>Published</AppText></View></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Image source={propertyImageSource(selectedListing)} style={styles.insightListingImage} /><View style={{ flex: 1 }}><AppText size={14} weight="700">{selectedListing.name}</AppText><AppText size={10} color={theme.colors.muted}>{selectedListing.area}</AppText><AppText size={10} color={theme.colors.primaryDark} weight="700">From ₵{selectedListing.roomTypes?.[0]?.price.toLocaleString() ?? selectedListing.price.toLocaleString()} / {selectedListing.roomTypes?.[0]?.pricePeriod === 'year' ? 'year' : 'day'}</AppText></View><View style={styles.statusPill}><AppText size={9} weight="700" color={theme.colors.primaryDark}>Published</AppText></View></View>
       </SurfaceCard>
       <View style={[styles.statsGrid, { marginTop: 12 }]}>
         <StatCard label="Revenue" value={`₵${revenue.toLocaleString()}`} icon="cash-multiple" change={`${period} to date`} />
@@ -475,4 +591,22 @@ const styles = StyleSheet.create({
   roleBadge: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 14 },
   adminUserFoot: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   hostSettingRow: { minHeight: 53, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: theme.colors.border },
+  roomSectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18, marginBottom: 10 },
+  roomCountPill: { backgroundColor: theme.colors.primaryPale, borderRadius: 16, paddingHorizontal: 9, paddingVertical: 6 },
+  roomFieldRow: { flexDirection: 'row', gap: 9 },
+  pricePeriodRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+  pricePeriodOption: { flex: 1, minHeight: 42, paddingHorizontal: 8, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: '#FFFFFF', flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
+  pricePeriodOptionActive: { borderColor: theme.colors.primary, backgroundColor: theme.colors.primaryPale },
+  roomPhotoButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 42, borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: '#BBDCCB', backgroundColor: '#F8FCFA' },
+  roomSavedHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  roomMiniRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5 },
+  applicationCount: { backgroundColor: theme.colors.primaryPale, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 7 },
+  applicationDetails: { paddingTop: 8 },
+  emptyAnalytics: { flex: 1, minHeight: 260, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 },
+  fakeSwitch: { width: 38, height: 22, borderRadius: 11, backgroundColor: theme.colors.border, padding: 2, justifyContent: 'center' },
+  fakeSwitchOn: { backgroundColor: theme.colors.primary },
+  fakeSwitchKnob: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF', alignSelf: 'flex-start' },
+  fakeSwitchKnobOn: { alignSelf: 'flex-end' },
+  costRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 },
+
 });
