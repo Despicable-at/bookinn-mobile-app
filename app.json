@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "BookInn",
+    "slug": "bookinn-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "bookinn",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.bookinn.mobile",
+      "icon": "./assets/icon.png"
+    },
+    "android": {
+      "package": "com.bookinn.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#F7FCF9"
+      }
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow BookInn to access your photos so you can add property images."
+        }
+      ]
+    ],
+    "experiments": {
+      "tsconfigPaths": true
+    },
+    "icon": "./assets/icon.png"
+  }
+}
