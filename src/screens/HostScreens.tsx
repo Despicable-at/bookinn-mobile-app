@@ -520,7 +520,7 @@ export function HostSettingsScreen(props: HostProps) {
 const styles = StyleSheet.create({
   notificationBadge: { position: 'absolute', right: 4, top: 4, minWidth: 16, height: 16, paddingHorizontal: 3, borderRadius: 9, backgroundColor: theme.colors.primary, alignItems: 'center', justifyContent: 'center' },
   drawerModalRoot: { flex: 1, flexDirection: 'row' },
-  drawerScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.30)' },
+  drawerScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.30)' },
   drawerPanel: { height: '100%', backgroundColor: '#FFFFFF', paddingTop: 28, paddingBottom: 28, paddingHorizontal: 0, justifyContent: 'space-between', elevation: 22, shadowColor: '#000000', shadowOpacity: 0.2, shadowRadius: 18 },
   drawerBrandRow: { height: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, borderBottomWidth: 1, borderBottomColor: '#F0F2F1' },
   drawerLogo: { width: 118, height: 36 },

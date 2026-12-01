@@ -153,7 +153,6 @@ export function SignUpScreen({ navigate, onSignUp }: {
   onSignUp: (name: string, email: string) => void;
 }) {
   const [name, setName] = useState('');
-  const [dob, setDob] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('+233 ');
   const [password, setPassword] = useState('');
@@ -168,7 +167,6 @@ export function SignUpScreen({ navigate, onSignUp }: {
     <ScreenShell contentStyle={styles.authContent}>
       <TopBar title="Create Account" onBack={() => navigate('signin')} />
       <InputField label="" icon="person-outline" value={name} onChangeText={setName} placeholder="Name" autoCapitalize="words" />
-      <InputField label="" icon="calendar-outline" value={dob} onChangeText={setDob} placeholder="Date of birth" />
       <InputField label="" icon="mail-outline" value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" />
       <InputField label="" icon="call-outline" value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" />
       <InputField label="" icon="lock-closed-outline" value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry />
@@ -221,10 +219,10 @@ export function HomeScreen({ navigate, onSelectProperty, savedIds, onToggleSave,
           </View>
           <Pressable style={styles.searchBar} onPress={() => navigate('search')}>
             <Ionicons name="search-outline" size={19} color={theme.colors.muted} />
-            <TextInput value={query} onChangeText={setQuery} placeholder="Search address, city, location" placeholderTextColor={theme.colors.muted} style={{ flex: 1, fontSize: 13, color: theme.colors.ink }} onFocus={() => navigate('search')} />
+            <TextInput value={query} onChangeText={setQuery} placeholder="Search address, city, or location" placeholderTextColor={theme.colors.muted} style={{ flex: 1, fontSize: 13, color: theme.colors.ink }} onFocus={() => navigate('search')} />
             <Pressable onPress={() => navigate('filters')} hitSlop={10}><Ionicons name="options-outline" size={20} color={theme.colors.ink} /></Pressable>
           </Pressable>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 12, paddingBottom: 11 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ minHeight: 60 }} contentContainerStyle={{ gap: 8, paddingTop: 12, paddingBottom: 11, alignItems: 'center' }}>
             {categories.map((c) => <Chip key={c} label={c} active={category === c} onPress={() => setCategory(category === c ? '' : c)} />)}
           </ScrollView>
         </View>
@@ -259,11 +257,15 @@ export function SearchScreen({ navigate, goBack, onSelectProperty, savedIds, onT
     <ScreenShell scroll={false} contentStyle={{ paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 }}>
       <View style={styles.searchMapScreen}>
         <View style={styles.searchMapHeader}>
-          <TopBar title="" onBack={goBack} right={null} />
-          <View style={styles.searchBar}>
+        <View style={styles.searchHeaderRow}>
+          <Pressable onPress={goBack} hitSlop={10} style={styles.searchBackButton} accessibilityRole="button" accessibilityLabel="Go back">
+            <Ionicons name="chevron-back" size={23} color={theme.colors.ink} />
+          </Pressable>
+          <View style={[styles.searchBar, styles.searchBarInline]}>
             <Ionicons name="search-outline" size={18} color={theme.colors.muted} />
             <TextInput value={query} onChangeText={setQuery} style={{ flex: 1, fontSize: 13, color: theme.colors.ink }} placeholder="Search address, city, location" placeholderTextColor={theme.colors.muted} returnKeyType="search" />
             <Pressable onPress={() => navigate('filters')} style={styles.searchFilterButton}><Ionicons name="options-outline" size={19} color={theme.colors.ink} /></Pressable>
+          </View>
           </View>
         </View>
         <View style={styles.mapCanvas}>
@@ -279,7 +281,7 @@ export function SearchScreen({ navigate, goBack, onSelectProperty, savedIds, onT
             <View><AppText size={16} weight="700">Showing {results.length} results</AppText><AppText size={10} color={theme.colors.muted}>Stays around {locationLabel}</AppText></View>
             <Pressable style={styles.sortButton} onPress={() => navigate('filters')}><Ionicons name="filter-outline" size={16} /><AppText size={11} weight="600">Sort / Filter</AppText></Pressable>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingBottom: 10 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 13, height: 35, marginBottom: 15, }} style={{ marginBottom: 8 }}>
             {['All', ...categories].map((item) => <Chip key={item} label={item} active={category === item} onPress={() => setCategory(item)} />)}
           </ScrollView>
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
@@ -731,6 +733,9 @@ const styles = StyleSheet.create({
   rememberCheck: { width: 12, height: 12, borderWidth: 1, borderColor: '#B9C3BE', borderRadius: 3 },
   searchMapScreen: { flex: 1, backgroundColor: '#E9F0EE' },
   searchMapHeader: { paddingHorizontal: 16, paddingBottom: 10, backgroundColor: '#FFFFFF', zIndex: 3 },
+  searchHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  searchBackButton: { width: 38, height: 48, alignItems: 'center', justifyContent: 'center' },
+  searchBarInline: { flex: 1 },
   searchFilterButton: { paddingLeft: 8 },
   mapCanvas: { flex: 1, minHeight: 220, backgroundColor: '#E6ECEB', overflow: 'hidden', position: 'relative' },
   mapGridRoad1: { position: 'absolute', width: '150%', height: 30, backgroundColor: '#FFFFFF', top: '30%', left: '-20%', transform: [{ rotate: '-23deg' }] },
@@ -796,7 +801,7 @@ const styles = StyleSheet.create({
   homeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
   notificationButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: theme.colors.border },
   notificationDot: { position: 'absolute', top: 8, right: 9, width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.primary },
-  searchBar: { minHeight: 48, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 14, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  searchBar: { minHeight: 48, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 14, paddingHorizontal: 15, flexDirection: 'row', alignItems: 'center', gap: 10 },
   homePromo: { backgroundColor: '#253A30', borderRadius: 20, padding: 17, minHeight: 154, flexDirection: 'row', alignItems: 'center', overflow: 'hidden', marginTop: 4 },
   promoLink: { backgroundColor: '#FFFFFF', borderRadius: 30, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 8, marginTop: 13 },
   promoArt: { width: '42%', height: 135, marginRight: -8 },

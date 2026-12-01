@@ -196,7 +196,7 @@ export function Chip({
 }) {
   return (
     <Pressable onPress={onPress} style={[styles.chip, active && styles.chipActive, color ? { borderColor: color, backgroundColor: `${color}15` } : null]}>
-      <AppText size={12} weight={active ? '700' : '500'} color={active ? theme.colors.primaryDark : theme.colors.inkSoft}>{label}</AppText>
+      <AppText size={12} weight={active ? '700' : '500'} color={active ? theme.colors.primaryDark : theme.colors.inkSoft} style={active ? styles.chipActiveText : undefined}>{label}</AppText>
     </Pressable>
   );
 }
@@ -326,8 +326,9 @@ const styles = StyleSheet.create({
   fieldLabel: { marginLeft: 2 },
   inputBox: { minHeight: 58, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' },
   input: { flex: 1, color: theme.colors.ink, fontSize: 14, paddingVertical: 11, minWidth: 0 },
-  chip: { borderRadius: 50, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: '#FFFFFF' },
-  chipActive: { borderColor: theme.colors.primary, backgroundColor: theme.colors.primaryPale },
+  chip: { borderRadius: 15, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: '#FFFFFF' },
+  chipActive: { backgroundColor: "#EE7881", },
+  chipActiveText: { color: '#FFFFFF' },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 20, marginBottom: 12 },
   propertyCard: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 8, marginRight: 12, ...theme.shadow },
   fullCard: { width: '100%', marginRight: 0, marginBottom: 12 },
