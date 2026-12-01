@@ -9,6 +9,7 @@ import {
   StyleProp,
   StyleSheet,
   Text,
+  TextStyle,
   TextInput,
   TextInputProps,
   View,
@@ -100,10 +101,12 @@ export function TopBar({
   title,
   onBack,
   right,
+  titleStyle,
 }: {
   title: string;
   onBack?: () => void;
   right?: React.ReactNode;
+  titleStyle?: StyleProp<TextStyle>;
 }) {
   return (
     <View style={styles.topBar}>
@@ -112,7 +115,7 @@ export function TopBar({
           <Ionicons name="chevron-back" size={23} color={theme.colors.ink} />
         </Pressable>
       ) : <View style={styles.backButton} />}
-      <AppText size={25} weight="700" style={styles.topBarTitle}>{title}</AppText>
+      <AppText size={25} weight="700" style={[styles.topBarTitle, titleStyle]}>{title}</AppText>
       <View style={styles.topBarRight}>{right}</View>
     </View>
   );
@@ -206,15 +209,17 @@ export function SectionHeading({
   action,
   onAction,
   style,
+  titleStyle,
 }: {
   title: string;
   action?: string;
   onAction?: () => void;
   style?: StyleProp<ViewStyle>;
+  titleStyle?: StyleProp<TextStyle>;
 }) {
   return (
     <View style={[styles.sectionHeading, style]}>
-      <AppText size={17} weight="700">{title}</AppText>
+      <AppText size={17} weight="700" style={titleStyle}>{title}</AppText>
       {action ? <Pressable onPress={onAction}><AppText size={12} weight="700" color={theme.colors.primaryDark}>{action}</AppText></Pressable> : null}
     </View>
   );

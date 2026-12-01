@@ -495,7 +495,7 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
         {passwordError ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 8 }}>{passwordError}</AppText> : null}
         <AppText size={9} color={theme.colors.muted} style={{ marginTop: 9 }}>Demo verification code: 246810. Live email delivery requires the authentication service.</AppText>
       </SurfaceCard>
-      <SectionHeading title="Payout preferences" />
+      <SectionHeading title="Payout preferences" titleStyle={{fontFamily: 'CeraPro-Medium'}} />
       <SurfaceCard style={{ padding: 12 }}>
         <AppText size={11} color={theme.colors.muted}>Add a Mobile Money account to receive booking payouts.</AppText>
         <AppText size={11} weight="700" style={{ marginTop: 13, marginBottom: 8 }}>Mobile Money network</AppText>
