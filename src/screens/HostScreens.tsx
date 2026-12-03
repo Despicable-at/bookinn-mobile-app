@@ -68,10 +68,10 @@ export function HostDashboardScreen({ navigate, currentRole, userName, hostAppli
     <ScreenShell bottom>
       <View style={styles.dashHeader}>
         <Pressable style={styles.menuBtn} onPress={() => setMenuOpen(true)} accessibilityRole="button" accessibilityLabel="Open navigation menu"><Ionicons name="menu-outline" size={24} color={theme.colors.ink} /></Pressable>
-        <View style={{ flex: 1 }}><AppText size={17} weight="800">Dashboard</AppText></View>
-        <Pressable style={styles.notificationButton} onPress={() => navigate('messages')} accessibilityLabel="Notifications"><Ionicons name="notifications-outline" size={20} color={theme.colors.ink} /><View style={styles.notificationBadge}><AppText size={8} weight="800" color="#FFFFFF">12</AppText></View></Pressable>
+        <View style={{ flex: 1}}><AppText size={17} weight="800" style={{ fontFamily: 'CeraPro-Medium' }}>Dashboard</AppText></View>
+        <Pressable style={styles.notificationButton} onPress={() => navigate('messages')} accessibilityLabel="Notifications"><Ionicons name="notifications-outline" size={20} /><View style={styles.notificationBadge}><AppText size={8} weight="800" color="#FFFFFF">12</AppText></View></Pressable>
       </View>
-      <View style={styles.welcomeLine}><View><AppText size={12} color={theme.colors.muted}>Welcome {userName}!</AppText></View><View style={styles.hostAvatar}><AppText size={13} weight="800" color="#FFFFFF">{userName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</AppText></View></View>
+      <View style={styles.welcomeLine}><View><AppText size={24} color={theme.colors.ink} style={{ fontFamily: 'CeraPro-Medium' }}>Welcome {userName}!</AppText></View><View style={styles.hostAvatar}><AppText size={13} weight="800" color="#FFFFFF">{userName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</AppText></View></View>
       <View style={styles.statsGrid}>
         <StatCard label="Units" value="10" icon="home-city-outline" change="Total units available" />
         <StatCard label="Booking" value="3" icon="calendar-check-outline" change="This month" />
@@ -152,7 +152,7 @@ export function HostListingsScreen({ navigate, goBack, availableProperties, curr
   })).filter((property) => filter === 'All' || property.status === filter);
   return (
     <ScreenShell bottom>
-      <TopBar title="My listings" onBack={goBack} right={<Pressable onPress={() => navigate('createListing')}><Ionicons name="add-circle-outline" size={24} color={theme.colors.primaryDark} /></Pressable>} />
+      <TopBar title="My listings" titleStyle={{ fontFamily: 'CeraPro-Medium'}} onBack={goBack} right={<Pressable onPress={() => navigate('createListing')}><Ionicons name="add-circle-outline" size={24} color={theme.colors.primaryDark} /></Pressable>} />
       <View style={styles.filterRow}>{['All', 'Published', 'Draft'].map((f) => <Chip key={f} label={f} active={filter === f} onPress={() => setFilter(f)} />)}</View>
       {listings.map((p) => <SurfaceCard key={p.id} style={{ padding: 10, marginBottom: 12 }}>
         <Image source={propertyImageSource(p)} style={styles.listingImage} />
@@ -314,7 +314,7 @@ export function MessagesScreen({ navigate, goBack, currentRole }: HostProps) {
     const user = contacts.find((c) => c.id === selected) ?? contacts[0];
     return (
       <ScreenShell scroll={false} contentStyle={{ paddingBottom: hasBottomTabs ? 78 : 8 }}>
-        <TopBar title={user.name} onBack={() => setSelected(null)} right={<Ionicons name="ellipsis-vertical" size={19} color={theme.colors.ink} />} />
+        <TopBar title={user.name} titleStyle={{ fontFamily: 'CeraPro-Medium'}} onBack={() => setSelected(null)} right={<Ionicons name="ellipsis-vertical" size={19} color={theme.colors.ink} />} />
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 12, gap: 12 }}><View style={styles.chatBubble}><AppText size={12} color={theme.colors.inkSoft}>{user.msg}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5 }}>{user.time}</AppText></View><View style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12} color={theme.colors.ink}>Hello {user.name.split(' ')[0]}, thanks for reaching out. How can I assist?</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5 }}>12:25pm · Sent</AppText></View>{sent.map((s, i) => <View key={i} style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12}>{s}</AppText></View>)}</ScrollView>
         <View style={styles.chatComposer}><TextInput value={message} onChangeText={setMessage} placeholder="Write a message..." style={{ flex: 1, fontSize: 13, color: theme.colors.ink }} /><Pressable onPress={() => { if (message.trim()) { setSent((old) => [...old, message.trim()]); setMessage(''); } }} style={styles.sendIcon}><Ionicons name="send" size={17} color="#FFFFFF" /></Pressable></View>
       </ScreenShell>
@@ -322,7 +322,7 @@ export function MessagesScreen({ navigate, goBack, currentRole }: HostProps) {
   }
   return (
     <ScreenShell bottom={hasBottomTabs}>
-      <TopBar title="Messages" onBack={goBack} right={<Ionicons name="search-outline" size={21} />} />
+      <TopBar title="Messages" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}} right={<Ionicons name="search-outline" size={21} />} />
       <View style={styles.messageCardList}>
         {contacts.map((c, index) => <Pressable key={c.id} style={styles.messageCard} onPress={() => setSelected(c.id)}>
           <View style={[styles.contactAvatar, { backgroundColor: c.tint }]}><AppText size={15} weight="800">{c.initial}</AppText><View style={styles.onlineDot} /></View>
@@ -343,8 +343,8 @@ export function AdminUsersScreen({ goBack }: HostProps) {
   ]);
   return (
     <ScreenShell bottom>
-      <TopBar title="Users & roles" onBack={goBack} />
-      <View style={styles.adminHeaderLine}><View><AppText size={19} weight="800">User management</AppText><AppText size={11} color={theme.colors.muted}>Demo directory · {users.length} accounts</AppText></View><View style={styles.statusPill}><AppText size={10} color={theme.colors.primaryDark} weight="700">Admin</AppText></View></View>
+      <TopBar title="Users & roles" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}} />
+      <View style={styles.adminHeaderLine}><View><AppText size={19} weight="800" style={{ fontFamily: 'CeraPro-Medium'}}>User management</AppText><AppText size={11} color={theme.colors.muted}>Demo directory · {users.length} accounts</AppText></View><View style={styles.statusPill}><AppText size={10} color={theme.colors.primaryDark} weight="700">Admin</AppText></View></View>
       {users.map((user, index) => <SurfaceCard key={user.email} style={{ marginBottom: 10, padding: 12 }}>
         <View style={styles.adminUserRow}><View style={styles.userCircle}><AppText size={13} weight="800">{user.name.slice(0, 1)}</AppText></View><View style={{ flex: 1 }}><AppText size={13} weight="700">{user.name}</AppText><AppText size={10} color={theme.colors.muted}>{user.email}</AppText></View><View style={[styles.roleBadge, { backgroundColor: user.role === 'Admin' ? '#FFF2D2' : user.role === 'Host' ? '#EEF2FF' : theme.colors.primaryPale }]}><AppText size={9} weight="700">{user.role}</AppText></View></View>
         <Divider />
@@ -409,7 +409,7 @@ export function HostInsightsScreen({ goBack, availableProperties, currentUserId 
   const [listingId, setListingId] = useState(hostListings[0]?.id ?? '');
   const [period, setPeriod] = useState('Monthly');
   const selectedListing = hostListings.find((p) => p.id === listingId) ?? hostListings[0];
-  if (!selectedListing) return <ScreenShell bottom><TopBar title="Insights" onBack={goBack} /><View style={styles.emptyAnalytics}><Ionicons name="analytics-outline" size={35} color={theme.colors.muted} /><AppText size={15} weight="800" style={{ marginTop: 12 }}>No listing analytics yet</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 5 }}>Create your first property listing to start seeing bookings, occupancy and revenue insights.</AppText></View></ScreenShell>;
+  if (!selectedListing) return <ScreenShell bottom><TopBar title="Insights" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}}/><View style={styles.emptyAnalytics}><Ionicons name="analytics-outline" size={35} color={theme.colors.muted} /><AppText size={15} weight="800" style={{ marginTop: 12 }}>No listing analytics yet</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 5 }}>Create your first property listing to start seeing bookings, occupancy and revenue insights.</AppText></View></ScreenShell>;
   const bookingRows = [
     { id: 'BK-2026-000042', propertyId: 'BK-001', guest: 'Benedict A.', booked: 'Mar 10, 2026', checkIn: 'Mar 12, 2026', checkOut: 'Mar 16, 2026', status: 'Completed', amount: 2025 },
     { id: 'BK-2026-000039', propertyId: 'BK-001', guest: 'Louise Vuitton', booked: 'Mar 03, 2026', checkIn: 'Mar 20, 2026', checkOut: 'Mar 23, 2026', status: 'Confirmed', amount: 1525 },
@@ -424,10 +424,9 @@ export function HostInsightsScreen({ goBack, availableProperties, currentUserId 
   const bars = period === 'Monthly' ? [34, 58, 42, 76, 92, 68] : [42, 35, 64, 80, 72, 96];
   return (
     <ScreenShell bottom>
-      <TopBar title="Insights" onBack={goBack} />
-      <AppText size={19} weight="800">Insights & Analytics</AppText>
+      <TopBar title="Insights" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}} />
+      <AppText size={19} weight="800" style={{ fontFamily: 'CeraPro-Medium'}}>Insights & Analytics</AppText>
       <AppText size={10} color={theme.colors.muted} style={{ marginTop: 3, marginBottom: 13 }}>Performance by property, revenue and reservation history.</AppText>
-      <AppText size={11} weight="700" style={{ marginBottom: 8 }}>Select listing</AppText>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingBottom: 13 }}>{hostListings.map((p) => <Chip key={p.id} label={p.name} active={listingId === p.id} onPress={() => setListingId(p.id)} />)}</ScrollView>
       <SurfaceCard style={{ padding: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Image source={propertyImageSource(selectedListing)} style={styles.insightListingImage} /><View style={{ flex: 1 }}><AppText size={14} weight="700">{selectedListing.name}</AppText><AppText size={10} color={theme.colors.muted}>{selectedListing.area}</AppText><AppText size={10} color={theme.colors.primaryDark} weight="700">From ₵{selectedListing.roomTypes?.[0]?.price.toLocaleString() ?? selectedListing.price.toLocaleString()} / {selectedListing.roomTypes?.[0]?.pricePeriod === 'year' ? 'year' : 'day'}</AppText></View><View style={styles.statusPill}><AppText size={9} weight="700" color={theme.colors.primaryDark}>Published</AppText></View></View>
@@ -439,14 +438,14 @@ export function HostInsightsScreen({ goBack, availableProperties, currentUserId 
         <StatCard label="Occupancy" value={`${bookingRows.length ? Math.round((completed + confirmed) / bookingRows.length * 100) : 0}%`} icon="chart-donut" change="Based on sample bookings" />
       </View>
       <SurfaceCard style={{ marginTop: 14 }}>
-        <View style={styles.chartHeading}><View><AppText size={14} weight="700">Revenue Overview</AppText><AppText size={9} color={theme.colors.muted}>{selectedListing.name}</AppText></View><Pressable style={styles.monthSelect} onPress={() => setPeriod(period === 'Monthly' ? 'Weekly' : 'Monthly')}><Ionicons name="calendar-outline" size={12} color={theme.colors.muted} /><AppText size={9} weight="600">{period}</AppText><Ionicons name="chevron-down" size={12} /></Pressable></View>
+        <View style={styles.chartHeading}><View><AppText size={14} weight="700" style={{ fontFamily: 'CeraPro-Medium'}}>Revenue Overview</AppText><AppText size={9} color={theme.colors.muted}>{selectedListing.name}</AppText></View><Pressable style={styles.monthSelect} onPress={() => setPeriod(period === 'Monthly' ? 'Weekly' : 'Monthly')}><Ionicons name="calendar-outline" size={12} color={theme.colors.muted} /><AppText size={9} weight="600">{period}</AppText><Ionicons name="chevron-down" size={12} /></Pressable></View>
         <AppText size={22} weight="800" color={theme.colors.primaryDark} style={{ marginTop: 11 }}>₵{revenue.toLocaleString()}</AppText>
         <View style={styles.chartArea}>{bars.map((height, index) => <View key={`${listingId}-${index}`} style={styles.barGroup}><View style={[styles.bar, { height: `${height}%`, width: '78%' }]} /></View>)}</View>
         <View style={styles.chartLegend}><AppText size={9} color={theme.colors.muted}>{period === 'Monthly' ? 'Jan · Feb · Mar · Apr · May · Jun' : 'Week 1 · 2 · 3 · 4 · 5 · 6'}</AppText></View>
       </SurfaceCard>
-      <SectionHeading title="Booking status" />
+      <SectionHeading title="Booking status" titleStyle={{ fontFamily: 'CeraPro-Medium'}}/>
       <SurfaceCard><View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Confirmed</AppText><AppText size={12} weight="700">{confirmed}</AppText></View><View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Completed</AppText><AppText size={12} weight="700">{completed}</AppText></View><View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Cancelled</AppText><AppText size={12} weight="700">{cancelled}</AppText></View></SurfaceCard>
-      <SectionHeading title="Booking history" action="View all" />
+      <SectionHeading title="Booking history" action="View all" titleStyle={{ fontFamily: 'CeraPro-Medium'}} />
       {bookingRows.length ? bookingRows.map((row) => <SurfaceCard key={row.id} style={{ padding: 12, marginBottom: 9 }}>
         <View style={styles.bookingAnalyticsTitle}><AppText size={9} color={theme.colors.muted}>{row.id}</AppText><View style={[styles.statusPill, { backgroundColor: row.status === 'Cancelled' ? '#FDEBEC' : row.status === 'Completed' ? theme.colors.primaryPale : '#FFF2D2' }]}><AppText size={9} weight="700" color={row.status === 'Cancelled' ? theme.colors.danger : theme.colors.primaryDark}>{row.status}</AppText></View></View>
         <AppText size={12} weight="700" style={{ marginTop: 7 }}>{row.guest}</AppText>
@@ -478,34 +477,34 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
   const saveMomo = () => { if (!momoName.trim() || momoNumber.replace(/\D/g, '').length < 9) { Alert.alert('Check account details', 'Enter the Mobile Money account name and a valid phone number.'); return; } setSavedMomo({ network: momoNetwork, name: momoName.trim(), number: momoNumber.trim() }); Alert.alert('Payout preference saved', 'Your Mobile Money payout details have been saved locally for this demo.'); };
   return (
     <ScreenShell bottom>
-      <TopBar title="Profile" onBack={goBack} />
+      <TopBar title="Profile" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
       <View style={styles.hostProfileHero}><View style={styles.hostProfileAvatar}><AppText size={24} weight="800" color="#FFFFFF">{name.split(' ').map((part) => part[0]).join('').slice(0,2).toUpperCase()}</AppText></View><View style={{ flex: 1 }}><AppText size={17} weight="800">{name}</AppText><AppText size={10} color={theme.colors.muted}>{userEmail}</AppText><View style={styles.hostRoleBadge}><AppText size={9} weight="700" color={theme.colors.primaryDark}>{currentRole === 'admin' ? 'Administrator' : 'Verified property owner'}</AppText></View></View></View>
-      <SectionHeading title="Profile controls" />
+      <SectionHeading title="Profile controls" titleStyle={{ fontFamily: 'CeraPro-Medium'}}/>
       <SurfaceCard style={{ padding: 12 }}>
-        <InputField label="Full name" icon="person-outline" value={name} onChangeText={(value) => { setName(value); setMomoName(value); }} placeholder="Full name" />
-        <InputField label="Email address" icon="mail-outline" value={userEmail} editable={false} />
-        <InputField label="Phone number" icon="call-outline" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
+        <InputField label="Full name" style={{ fontFamily: 'CeraPro-Medium'}} icon="person-outline" value={name} onChangeText={(value) => { setName(value); setMomoName(value); }} placeholder="Full name" />
+        <InputField label="Email address" style={{ fontFamily: 'CeraPro-Medium'}} icon="mail-outline" value={userEmail} editable={false} />
+        <InputField label="Phone number" style={{ fontFamily: 'CeraPro-Medium'}} icon="call-outline" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
         <PrimaryButton title={savedProfile ? 'Changes saved' : 'Save profile'} onPress={() => setSavedProfile(true)} style={{ marginTop: 4 }} />
       </SurfaceCard>
-      <SectionHeading title="Change password" />
+      <SectionHeading title="Change password" titleStyle={{ fontFamily: 'CeraPro-Medium'}}/>
       <SurfaceCard style={{ padding: 12 }}>
         {emailCodeStep === 'idle' ? <><AppText size={11} color={theme.colors.muted}>We will send a one-time verification code to your registered email address before allowing a password change.</AppText><PrimaryButton title="Send email verification code" secondary onPress={requestCode} style={{ marginTop: 12 }} /></> : null}
-        {emailCodeStep === 'code' ? <><AppText size={11} color={theme.colors.muted}>Enter the 6-digit code sent to {userEmail}.</AppText><InputField label="Email verification code" icon="key-outline" value={emailCode} onChangeText={setEmailCode} placeholder="6-digit code" keyboardType="number-pad" maxLength={6} /><PrimaryButton title="Verify code" onPress={verifyCode} /></> : null}
-        {emailCodeStep === 'password' ? <><AppText size={11} color={theme.colors.muted}>Code verified. Choose your new password.</AppText><InputField label="New password" icon="lock-closed-outline" value={newPassword} onChangeText={setNewPassword} secureTextEntry placeholder="At least 8 characters" /><InputField label="Confirm new password" icon="lock-closed-outline" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry placeholder="Confirm new password" /><PrimaryButton title="Update password" onPress={savePassword} /></> : null}
+        {emailCodeStep === 'code' ? <><AppText size={11} color={theme.colors.muted}>Enter the 6-digit code sent to {userEmail}.</AppText><InputField label="Email verification code" style={{ fontFamily: 'CeraPro-Medium'}} icon="key-outline" value={emailCode} onChangeText={setEmailCode} placeholder="6-digit code" keyboardType="number-pad" maxLength={6} /><PrimaryButton title="Verify code" onPress={verifyCode} /></> : null}
+        {emailCodeStep === 'password' ? <><AppText size={11} color={theme.colors.muted}>Code verified. Choose your new password.</AppText><InputField label="New password" style={{ fontFamily: 'CeraPro-Medium'}} icon="lock-closed-outline" value={newPassword} onChangeText={setNewPassword} secureTextEntry placeholder="At least 8 characters" /><InputField label="Confirm new password" style={{ fontFamily: 'CeraPro-Medium'}} icon="lock-closed-outline" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry placeholder="Confirm new password" /><PrimaryButton title="Update password" onPress={savePassword} /></> : null}
         {passwordError ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 8 }}>{passwordError}</AppText> : null}
         <AppText size={9} color={theme.colors.muted} style={{ marginTop: 9 }}>Demo verification code: 246810. Live email delivery requires the authentication service.</AppText>
       </SurfaceCard>
       <SectionHeading title="Payout preferences" titleStyle={{fontFamily: 'CeraPro-Medium'}} />
       <SurfaceCard style={{ padding: 12 }}>
-        <AppText size={11} color={theme.colors.muted}>Add a Mobile Money account to receive booking payouts.</AppText>
-        <AppText size={11} weight="700" style={{ marginTop: 13, marginBottom: 8 }}>Mobile Money network</AppText>
+        <AppText size={11} color={theme.colors.muted} style={{ fontFamily: 'CeraPro-Medium'}}>Add a Mobile Money account to receive booking payouts.</AppText>
+        <AppText size={11} weight="700" style={{ marginTop: 13, marginBottom: 8, fontFamily: 'CeraPro-Medium' }}>Mobile Money network</AppText>
         <View style={styles.momoNetworks}>{['MTN MoMo', 'Telecel Cash', 'AT Money'].map((network) => <Chip key={network} label={network} active={momoNetwork === network} onPress={() => setMomoNetwork(network)} />)}</View>
-        <InputField label="Account name" icon="person-outline" value={momoName} onChangeText={setMomoName} placeholder="Name registered to the wallet" autoCapitalize="words" />
-        <InputField label="Mobile Money number" icon="phone-portrait-outline" value={momoNumber} onChangeText={setMomoNumber} placeholder="024 XXX XXXX" keyboardType="phone-pad" />
+        <InputField label="Account name" style={{ fontFamily: 'CeraPro-Medium'}} icon="person-outline" value={momoName} onChangeText={setMomoName} placeholder="Name registered to the wallet" autoCapitalize="words" />
+        <InputField label="Mobile Money number" style={{ fontFamily: 'CeraPro-Medium'}} icon="phone-portrait-outline" value={momoNumber} onChangeText={setMomoNumber} placeholder="024 XXX XXXX" keyboardType="phone-pad" />
         <PrimaryButton title="Save MoMo account" onPress={saveMomo} style={{ marginTop: 4 }} />
         {savedMomo ? <View style={styles.savedPayout}><Ionicons name="checkmark-circle" size={18} color={theme.colors.primaryDark} /><View style={{ flex: 1 }}><AppText size={11} weight="700">Primary payout account</AppText><AppText size={10} color={theme.colors.muted}>{savedMomo.network} · {savedMomo.name} · {savedMomo.number}</AppText></View><Ionicons name="checkmark-done" size={17} color={theme.colors.primaryDark} /></View> : null}
       </SurfaceCard>
-      <SectionHeading title="Preferences" />
+      <SectionHeading title="Preferences" titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
       <SurfaceCard style={{ paddingHorizontal: 12 }}>{['Booking notifications', 'New message alerts', 'Payout updates'].map((label) => <View key={label} style={styles.profilePreference}><AppText size={11} weight="600" style={{ flex: 1 }}>{label}</AppText><Ionicons name="toggle" size={27} color={theme.colors.primary} /></View>)}</SurfaceCard>
       <PrimaryButton title="Switch to guest experience" secondary onPress={() => { onSetRole?.('guest'); navigate('home'); }} style={{ marginTop: 14 }} />
       <PageFooterSpace />
