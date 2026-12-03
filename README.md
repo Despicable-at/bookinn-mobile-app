@@ -1,6 +1,6 @@
 # BookInn Mobile
 
-An Expo + React Native + TypeScript mobile app prototype based on the BookInn UI references. It is a separate mobile project and does not replace the existing React website.
+An Expo + React Native + TypeScript mobile app prototype. It is a separate mobile project.
 
 ## Stack
 
@@ -60,7 +60,7 @@ The local demo chooses permissions from the account email and checks the demo pa
 - `admin@bookinn.demo` opens the admin dashboard.
 - Password for all three local demo accounts: `password123`.
 
-The local demo is not connected to the website's authentication/database. In production, the backend must return the user's verified role and host approval state; the mobile client must never grant those privileges based on an editable UI selector.
+The local demo is not connected to the website's authentication/database. 
 
 ## Included screens and flows
 
@@ -98,7 +98,3 @@ The local demo is not connected to the website's authentication/database. In pro
 - Booking history/analytics are demo records, not data from a live booking database.
 - App state is not persisted after the app is reloaded.
 - npm installation and Expo Go runtime/device testing could not be completed in the generation environment because the npm registry connection timed out. TypeScript/TSX transpilation and source asset/import checks were run; complete the steps above locally.
-
-## Next production integration
-
-Provide the BookInn backend base URL and API documentation/project. The next step is to replace local demo auth and sample arrays with authenticated API calls, secure token storage, server-verified host access, persistent booking data, payment webhooks, verified reviews, push notifications, live messaging, map/geocoding and a real ticket QR credential.
