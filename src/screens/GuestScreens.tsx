@@ -561,8 +561,8 @@ export function TicketScreen({ property, booking, goBack, userName = 'Benedict' 
   };
   return (
     <ScreenShell>
-      <TopBar title="Ticket" onBack={goBack} />
-      <View style={styles.ticketCenter}><AppText size={20} weight="800">{property.name}</AppText><AppText size={11} color={theme.colors.muted}>{property.area}</AppText><View style={styles.qrMock}><Image source={require('../../assets/images/bookinn-ticket-qr.png')} style={styles.qrImage} resizeMode="contain" /><View style={styles.qrLogo}><Ionicons name="home" color="#FFFFFF" size={15} /></View></View><AppText size={11} color={theme.colors.muted}>Booking reference · BK-2026-000042</AppText></View>
+      <TopBar title="Ticket" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
+      <View style={styles.ticketCenter}><AppText size={20} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{property.name}</AppText><AppText size={11} color={theme.colors.muted}>{property.area}</AppText><View style={styles.qrMock}><Image source={require('../../assets/images/bookinn-ticket-qr.png')} style={styles.qrImage} resizeMode="contain" /><View style={styles.qrLogo}><Ionicons name="home" color="#FFFFFF" size={15} /></View></View><AppText size={11} color={theme.colors.muted}>Booking reference · BK-2026-000042</AppText></View>
       <SurfaceCard style={{ marginTop: 18 }}>
         <View style={styles.costRow}><AppText size={12} weight="700">Name</AppText><AppText size={11} color={theme.colors.muted}>{userName}</AppText></View>
         <View style={styles.costRow}><AppText size={12} weight="700">Date</AppText><AppText size={11} color={theme.colors.muted}>{new Date().toLocaleDateString()}</AppText></View>
