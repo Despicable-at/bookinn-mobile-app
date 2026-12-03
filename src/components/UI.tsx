@@ -151,7 +151,7 @@ export function PrimaryButton({
     >
       {loading ? <ActivityIndicator color={color} /> : <>
         {icon}
-        <AppText size={14} weight="700" color={color}>{title}</AppText>
+        <AppText size={14} weight="700" color={color} style={{ fontFamily: 'CeraPro-Medium' }}>{title}</AppText>
       </>}
     </Pressable>
   );
