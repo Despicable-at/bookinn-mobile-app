@@ -54,6 +54,9 @@ export type Property = {
   photos?: string[];
   roomTypes?: RoomType[];
   hostId?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  googlePlaceId?: string | null;
   status?: 'Published' | 'Draft' | 'Pending';
 };
 

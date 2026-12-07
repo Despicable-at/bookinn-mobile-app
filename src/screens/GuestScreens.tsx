@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   ImageBackground,
@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { OpenStreetMapView } from '../components/OpenStreetMapView';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { theme } from '../theme';
@@ -33,6 +34,7 @@ import {
   propertyImages,
   propertyImageSource,
 } from '../components/UI';
+import { bookinnApi, isBackendMode } from '../services/api';
 
 export type GuestBaseProps = {
   navigate: (screen: ScreenName) => void;
@@ -48,18 +50,23 @@ export type GuestBaseProps = {
   searchFilters: SearchFilters;
   onApplyFilters: (filters: SearchFilters) => void;
   updateBooking: (patch: Partial<BookingDetails>) => void;
-  onBookingComplete: () => void;
+  onBookingComplete: (payment?: { method: 'mobile_money' | 'card' | 'bank_transfer'; phone?: string; provider?: 'mtn' | 'atl' | 'vod' }) => void | Promise<void>;
+  onVerifyRemotePayment?: () => Promise<void>;
+  remotePaymentPending?: boolean;
+  remoteBookingId?: string;
   currentRole: UserRole;
   userName: string;
   userEmail?: string;
   onSetRole: (role: UserRole) => void;
   hasHostAccess?: boolean;
   notificationsCount?: number;
+  remoteBookings?: Array<Record<string, unknown>>;
+  remoteNotifications?: Array<Record<string, unknown>>;
   bookingConfirmed?: boolean;
   onCloseBookingSuccess?: () => void;
   onViewTicket?: () => void;
   canReview?: boolean;
-  onReviewSubmitted?: () => void;
+  onReviewSubmitted?: (rating?: number, body?: string) => void | Promise<void>;
 };
 
 export type ReviewRequest = {
@@ -148,53 +155,102 @@ export function SignInScreen({ navigate, onSignIn }: {
   );
 }
 
-export function SignUpScreen({ navigate, onSignUp }: {
+export function SignUpScreen({ navigate, onSignUp, onVerifyEmail }: {
   navigate: (screen: ScreenName) => void;
-  onSignUp: (name: string, email: string) => void;
+  onSignUp: (name: string, email: string, phone: string, password: string) => Promise<{ verificationRequired?: boolean; developmentCode?: string; completed?: boolean } | void>;
+  onVerifyEmail: (email: string, code: string) => Promise<void>;
 }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('+233 ');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [code, setCode] = useState('');
+  const [verificationRequired, setVerificationRequired] = useState(false);
+  const [developmentCode, setDevelopmentCode] = useState('');
   const [error, setError] = useState('');
-  const submit = () => {
-    if (!name.trim() || !email.includes('@') || password.length < 6) return setError('Enter your name, a valid email and a password of at least 6 characters.');
+  const [loading, setLoading] = useState(false);
+  const submit = async () => {
+    setError('');
+    if (!name.trim() || !email.includes('@') || password.length < 8) return setError('Enter your name, a valid email and a password of at least 8 characters.');
     if (password !== confirm) return setError('Your passwords do not match.');
-    onSignUp(name.trim(), email.trim());
+    setLoading(true);
+    try {
+      const result = await onSignUp(name.trim(), email.trim(), phone.trim(), password);
+      if (result?.verificationRequired) {
+        setVerificationRequired(true);
+        setDevelopmentCode(result.developmentCode || '');
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to create your account.'); }
+    finally { setLoading(false); }
+  };
+  const verify = async () => {
+    setError('');
+    if (!/^\d{6}$/.test(code.trim())) return setError('Enter the six-digit verification code.');
+    setLoading(true);
+    try { await onVerifyEmail(email.trim(), code.trim()); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Email verification failed.'); }
+    finally { setLoading(false); }
   };
   return (
     <ScreenShell contentStyle={styles.authContent}>
-      <TopBar title="Create Account" onBack={() => navigate('signin')} />
-      <InputField label="" icon="person-outline" value={name} onChangeText={setName} placeholder="Name" autoCapitalize="words" />
-      <InputField label="" icon="mail-outline" value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" />
-      <InputField label="" icon="call-outline" value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" />
-      <InputField label="" icon="lock-closed-outline" value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry />
-      <InputField label="" icon="lock-closed-outline" value={confirm} onChangeText={setConfirm} placeholder="Confirm password" secureTextEntry />
-      {error ? <AppText size={12} color={theme.colors.danger} style={{ marginBottom: 12 }}>{error}</AppText> : null}
-      <PrimaryButton title="Sign up" onPress={submit} style={{marginTop: 12}} />
-      <View style={styles.authFoot}>
-        <AppText size={17} color={theme.colors.muted}>Already have an account? </AppText>
-        <Pressable onPress={() => navigate('signin')}><AppText size={17} color={theme.colors.primaryDark} weight="700">Sign in</AppText></Pressable>
-      </View>
+      <TopBar title={verificationRequired ? 'Verify email' : 'Create Account'} onBack={() => verificationRequired ? setVerificationRequired(false) : navigate('signin')} />
+      {!verificationRequired ? <>
+        <InputField label="" icon="person-outline" value={name} onChangeText={setName} placeholder="Name" autoCapitalize="words" />
+        <InputField label="" icon="mail-outline" value={email} onChangeText={setEmail} placeholder="Email" keyboardType="email-address" autoCapitalize="none" />
+        <InputField label="" icon="call-outline" value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" />
+        <InputField label="" icon="lock-closed-outline" value={password} onChangeText={setPassword} placeholder="Password (8+ characters)" secureTextEntry />
+        <InputField label="" icon="lock-closed-outline" value={confirm} onChangeText={setConfirm} placeholder="Confirm password" secureTextEntry />
+        {error ? <AppText size={12} color={theme.colors.danger} style={{ marginBottom: 12 }}>{error}</AppText> : null}
+        <PrimaryButton title="Sign up" loading={loading} onPress={submit} style={{marginTop: 12}} />
+        <View style={styles.authFoot}><AppText size={17} color={theme.colors.muted}>Already have an account? </AppText><Pressable onPress={() => navigate('signin')}><AppText size={17} color={theme.colors.primaryDark} weight="700">Sign in</AppText></Pressable></View>
+      </> : <>
+        <View style={{ marginTop: 24, marginBottom: 18 }}><AppText size={22} weight="800">Check your email</AppText><AppText size={13} color={theme.colors.muted} style={{ marginTop: 8 }}>We sent a six-digit verification code to {email}. The code expires in 10 minutes.</AppText></View>
+        <InputField label="Verification code" icon="key-outline" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" />
+        {developmentCode ? <AppText size={11} color={theme.colors.primaryDark} style={{ marginBottom: 10 }}>Development code: {developmentCode}</AppText> : null}
+        {error ? <AppText size={12} color={theme.colors.danger} style={{ marginBottom: 12 }}>{error}</AppText> : null}
+        <PrimaryButton title="Verify email" loading={loading} onPress={verify} />
+      </>}
     </ScreenShell>
   );
 }
 
-export function ForgotPasswordScreen({ navigate }: Pick<GuestBaseProps, 'navigate'>) {
+export function ForgotPasswordScreen({ navigate, onRequestReset, onConfirmReset }: Pick<GuestBaseProps, 'navigate'> & {
+  onRequestReset: (email: string) => Promise<string | undefined>;
+  onConfirmReset: (email: string, code: string, password: string) => Promise<void>;
+}) {
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [step, setStep] = useState<'email' | 'code'>('email');
+  const [developmentCode, setDevelopmentCode] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const requestCode = async () => {
+    setError('');
+    if (!email.includes('@')) return setError('Enter a valid email address.');
+    setLoading(true);
+    try { setDevelopmentCode((await onRequestReset(email.trim())) ?? ''); setStep('code'); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Unable to request a reset code.'); }
+    finally { setLoading(false); }
+  };
+  const savePassword = async () => {
+    setError('');
+    if (!/^\d{6}$/.test(code.trim())) return setError('Enter the six-digit email code.');
+    if (password.length < 8) return setError('Use at least 8 characters for your new password.');
+    if (password !== confirm) return setError('Your passwords do not match.');
+    setLoading(true);
+    try { await onConfirmReset(email.trim(), code.trim(), password); navigate('signin'); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Unable to reset your password.'); }
+    finally { setLoading(false); }
+  };
   return (
     <ScreenShell>
-      <TopBar title="Reset password" onBack={() => navigate('signin')} />
-      <View style={{ marginTop: 24, marginBottom: 22 }}>
-        <View style={styles.bigIcon}><Ionicons name="lock-open-outline" size={32} color={theme.colors.primaryDark} /></View>
-        <AppText size={24} weight="800" style={{ marginTop: 18 }}>Forgot password?</AppText>
-        <AppText size={13} color={theme.colors.muted} style={{ marginTop: 8 }}>Enter the email address linked to your account. We'll send you a reset link when email service is connected.</AppText>
-      </View>
-      <InputField label="Email address" icon="mail-outline" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" />
-      <PrimaryButton title={sent ? 'Request sent' : 'Send reset link'} onPress={() => setSent(true)} disabled={!email.includes('@')} />
-      {sent ? <AppText size={12} color={theme.colors.primaryDark} style={{ marginTop: 12 }}>Demo request recorded. Connect the authentication API to send a real reset email.</AppText> : null}
+      <TopBar title="Reset password" onBack={() => step === 'code' ? setStep('email') : navigate('signin')} />
+      <View style={{ marginTop: 24, marginBottom: 22 }}><View style={styles.bigIcon}><Ionicons name="lock-open-outline" size={32} color={theme.colors.primaryDark} /></View><AppText size={24} weight="800" style={{ marginTop: 18 }}>{step === 'email' ? 'Forgot password?' : 'Enter your code'}</AppText><AppText size={13} color={theme.colors.muted} style={{ marginTop: 8 }}>{step === 'email' ? "Enter the email address linked to your account. We'll send a six-digit reset code." : `Enter the code sent to ${email}, then choose a new password.`}</AppText></View>
+      {step === 'email' ? <><InputField label="Email address" icon="mail-outline" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" /><PrimaryButton title="Send reset code" loading={loading} onPress={requestCode} disabled={!email.includes('@')} /></> : <><InputField label="Verification code" icon="key-outline" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" /><InputField label="New password" icon="lock-closed-outline" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry /><InputField label="Confirm new password" icon="lock-closed-outline" value={confirm} onChangeText={setConfirm} placeholder="Confirm password" secureTextEntry /><PrimaryButton title="Update password" loading={loading} onPress={savePassword} />{developmentCode ? <AppText size={11} color={theme.colors.primaryDark} style={{ marginTop: 9 }}>Development code: {developmentCode}</AppText> : null}</>}
+      {error ? <AppText size={12} color={theme.colors.danger} style={{ marginTop: 12 }}>{error}</AppText> : null}
     </ScreenShell>
   );
 }
@@ -269,11 +325,26 @@ export function SearchScreen({ navigate, goBack, onSelectProperty, savedIds, onT
           </View>
         </View>
         <View style={styles.mapCanvas}>
-          <View style={styles.mapGridRoad1} /><View style={styles.mapGridRoad2} /><View style={styles.mapGridRoad3} /><View style={styles.mapGridRoad4} />
-          <View style={[styles.mapStreetLabel, { top: '18%', left: '10%' }]}><AppText size={8} color="#8A9A9A">Community 26 Road</AppText></View>
-          <View style={[styles.mapStreetLabel, { top: '62%', right: '9%' }]}><AppText size={8} color="#8A9A9A">Tema Main Road</AppText></View>
-          {results.slice(0, 4).map((p, i) => <View key={p.id} style={[styles.mapPricePin, [{ top: '28%', left: '12%' }, { top: '39%', right: '14%' }, { top: '54%', left: '27%' }, { top: '19%', right: '24%' }][i] as any]}><AppText size={10} weight="800">₵{p.price.toLocaleString()}</AppText></View>)}
-          <View style={styles.mapProviderCaption}><Ionicons name="navigate-outline" size={11} color="#6F8280" /><AppText size={9} color="#6F8280">{locationLabel}</AppText></View>
+          <OpenStreetMapView
+            style={StyleSheet.absoluteFill}
+            center={{
+              latitude: Number(results.find((item) => item.latitude != null)?.latitude ?? 5.6037),
+              longitude: Number(results.find((item) => item.longitude != null)?.longitude ?? -0.1870),
+            }}
+            markers={results.filter((item) => Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))).map((item) => ({
+              id: item.id,
+              latitude: Number(item.latitude),
+              longitude: Number(item.longitude),
+              title: item.name,
+              description: item.location,
+              priceLabel: `₵${Number(item.price).toLocaleString()}`,
+            }))}
+            onMarkerPress={(id) => {
+              const selected = results.find((item) => item.id === id);
+              if (selected) { onSelectProperty(selected); navigate('property'); }
+            }}
+          />
+          <View style={styles.mapProviderCaption}><Ionicons name="navigate-outline" size={11} color="#6F8280" /><AppText size={9} color="#6F8280">{locationLabel}{results.some((item) => item.latitude != null && item.longitude != null) ? ' · Tap a price pin' : ' · Map results appear when hosts add exact property locations'}</AppText></View>
         </View>
         <View style={styles.resultsSheet}>
           <View style={styles.sheetHandle} />
@@ -498,31 +569,58 @@ export function BookingScreen({ property, booking, updateBooking, navigate, goBa
   );
 }
 
-export function PaymentScreen({ property, booking, updateBooking, navigate, goBack, onBookingComplete, bookingConfirmed = false, onCloseBookingSuccess, onViewTicket }: GuestBaseProps) {
+export function PaymentScreen({ property, booking, updateBooking, navigate, goBack, onBookingComplete, bookingConfirmed = false, onCloseBookingSuccess, onViewTicket, onVerifyRemotePayment, remotePaymentPending = false }: GuestBaseProps) {
   const nights = calculateNights(booking.checkIn, booking.checkOut);
   const selectedRoomType = property.roomTypes?.find((room) => room.id === booking.selectedRoomTypeId);
   const accommodationTotal = calculateRoomCharge(selectedRoomType, property.price, nights);
   const bookingTotal = accommodationTotal + 25;
+  const [momoPhone, setMomoPhone] = useState('');
+  const [momoNetwork, setMomoNetwork] = useState<'mtn' | 'atl' | 'vod'>('mtn');
+  const [submitting, setSubmitting] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [error, setError] = useState('');
+  const method = booking.paymentMethod === 'Debit or Credit Card' ? 'card' : booking.paymentMethod === 'Bank Transfer' ? 'bank_transfer' : 'mobile_money';
+  const submitPayment = async () => {
+    setError('');
+    if (method === 'mobile_money' && momoPhone.replace(/\D/g, '').length < 9) {
+      setError('Enter the Mobile Money phone number to continue.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onBookingComplete({ method, ...(method === 'mobile_money' ? { phone: momoPhone.trim(), provider: momoNetwork } : {}) });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Payment could not be started. Please try again.');
+    } finally { setSubmitting(false); }
+  };
+  const verifyPayment = async () => {
+    if (!onVerifyRemotePayment) return;
+    setError(''); setVerifying(true);
+    try { await onVerifyRemotePayment(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Payment has not been confirmed yet.'); }
+    finally { setVerifying(false); }
+  };
   return (
     <ScreenShell>
       <TopBar title="Confirm booking" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
       <SurfaceCard style={styles.bookingSummary}><Image source={selectedRoomType?.photos[0] ? { uri: selectedRoomType.photos[0] } : propertyImageSource(property)} style={styles.summaryImage} /><View style={{ flex: 1 }}><AppText size={13} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{property.name}</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{selectedRoomType?.name ?? 'Standard room'} · {property.area}</AppText><AppText size={11} color={theme.colors.primaryDark} weight="700" style={{ marginTop: 5, fontFamily: 'CeraPro-Medium' }}>₵{(selectedRoomType?.price ?? property.price).toLocaleString()} / {selectedRoomType?.pricePeriod === 'year' ? 'year' : 'day'}</AppText></View></SurfaceCard>
       <SectionHeading title="Your Details" titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
-      <SurfaceCard><AppText size={11} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Date</AppText><View style={styles.costRow}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Check in</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{booking.checkIn}</AppText></View><View style={styles.costRow}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Check out</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{booking.checkOut}</AppText></View><Divider /><View style={styles.costRow}><AppText size={11} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Guest count</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{booking.guests} guests</AppText></View></SurfaceCard>
+      <SurfaceCard><AppText size={11} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Date</AppText><View style={styles.costRow}><AppText size={10} color={theme.colors.muted}>Check in</AppText><AppText size={10} color={theme.colors.muted}>{booking.checkIn}</AppText></View><View style={styles.costRow}><AppText size={10} color={theme.colors.muted}>Check out</AppText><AppText size={10} color={theme.colors.muted}>{booking.checkOut}</AppText></View><Divider /><View style={styles.costRow}><AppText size={11} weight="700">Guest count</AppText><AppText size={10} color={theme.colors.muted}>{booking.guests} guests</AppText></View></SurfaceCard>
       <SectionHeading titleStyle={{fontFamily: 'CeraPro-Medium'}} title="Price Details" action="More info" onAction={() => {}} />
-      <SurfaceCard><View style={styles.costRow}><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{selectedRoomType?.pricePeriod === 'year' ? `${Math.max(1, Math.ceil(nights / 365))} year(s) · annual room rate` : `${nights} nights`}</AppText><AppText size={11} style={{fontFamily: 'CeraPro-Medium'}}>₵{accommodationTotal.toLocaleString()}</AppText></View><View style={styles.costRow}><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Taxes & fees</AppText><AppText size={11} style={{fontFamily: 'CeraPro-Medium'}}>₵25</AppText></View><Divider /><View style={styles.costRow}><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Total Price</AppText><AppText size={15} weight="800" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>₵{bookingTotal}</AppText></View></SurfaceCard>
+      <SurfaceCard><View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>{selectedRoomType?.pricePeriod === 'year' ? `${Math.max(1, Math.ceil(nights / 365))} year(s) · annual room rate` : `${nights} nights`}</AppText><AppText size={11}>₵{accommodationTotal.toLocaleString()}</AppText></View><View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Taxes & fees</AppText><AppText size={11}>₵25</AppText></View><Divider /><View style={styles.costRow}><AppText size={12} weight="700">Total Price</AppText><AppText size={15} weight="800" color={theme.colors.primaryDark}>₵{bookingTotal.toLocaleString()}</AppText></View></SurfaceCard>
       <SectionHeading titleStyle={{fontFamily: 'CeraPro-Medium'}} title="Pay with" action="Manage" onAction={() => navigate('paymentDetails')} />
-      <SurfaceCard style={{ paddingVertical: 4 }}>{paymentMethods.map((method, i) => <Pressable key={method} onPress={() => updateBooking({ paymentMethod: method })} style={styles.paymentOption}><View style={styles.paymentIcon}><Ionicons name={['phone-portrait-outline', 'business-outline', 'card-outline'][i] as any} size={18} color={theme.colors.inkSoft} /></View><AppText size={12} weight="600" style={{ flex: 1 }}>{method}</AppText><View style={[styles.radio, booking.paymentMethod === method && styles.radioSelected]}>{booking.paymentMethod === method ? <View style={styles.radioDot} /> : null}</View></Pressable>)}</SurfaceCard>
-      <PrimaryButton title="Confirm payment" onPress={onBookingComplete} style={{ marginTop: 18 }} />
+      <SurfaceCard style={{ paddingVertical: 4 }}>{paymentMethods.map((item, i) => <Pressable key={item} onPress={() => { updateBooking({ paymentMethod: item }); setError(''); }} style={styles.paymentOption}><View style={styles.paymentIcon}><Ionicons name={['phone-portrait-outline', 'business-outline', 'card-outline'][i] as any} size={18} color={theme.colors.inkSoft} /></View><AppText size={12} weight="600" style={{ flex: 1 }}>{item}</AppText><View style={[styles.radio, booking.paymentMethod === item && styles.radioSelected]}>{booking.paymentMethod === item ? <View style={styles.radioDot} /> : null}</View></Pressable>)}</SurfaceCard>
+      {method === 'mobile_money' ? <SurfaceCard style={{ padding: 12, marginTop: 10 }}>
+        <AppText size={12} weight="700">Mobile Money details</AppText>
+        <AppText size={10} color={theme.colors.muted} style={{ marginTop: 3, marginBottom: 9 }}>A payment approval prompt will be sent to this wallet.</AppText>
+        <View style={{ flexDirection: 'row', gap: 7, marginBottom: 10 }}>{([{id:'mtn',label:'MTN MoMo'},{id:'atl',label:'AT Money'},{id:'vod',label:'Telecel Cash'}] as const).map((item) => <Chip key={item.id} label={item.label} active={momoNetwork === item.id} onPress={() => setMomoNetwork(item.id)} />)}</View>
+        <InputField label="Mobile Money number" icon="phone-portrait-outline" value={momoPhone} onChangeText={setMomoPhone} keyboardType="phone-pad" placeholder="024 XXX XXXX" />
+      </SurfaceCard> : null}
+      {error ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 10 }}>{error}</AppText> : null}
+      {!remotePaymentPending ? <PrimaryButton title={submitting ? 'Starting payment...' : 'Confirm payment'} disabled={submitting} onPress={submitPayment} style={{ marginTop: 18 }} /> : <PrimaryButton title={verifying ? 'Checking payment...' : 'I have completed payment · Verify'} disabled={verifying} onPress={verifyPayment} style={{ marginTop: 18 }} />}
+      {remotePaymentPending && method === 'mobile_money' ? <AppText size={10} color={theme.colors.muted} center style={{ marginTop: 8 }}>Approve the payment request on your phone, then tap Verify.</AppText> : null}
       <Modal visible={bookingConfirmed} transparent animationType="fade" onRequestClose={onCloseBookingSuccess}>
-        <View style={styles.successModalOverlay}>
-          <View style={styles.successModalCard}>
-            <View style={styles.successCircleSmall}><Ionicons name="checkmark" size={36} color="#FFFFFF" /></View>
-            <AppText size={18} weight="800" center style={{ marginTop: 17, fontFamily: 'CeraPro-Medium' }}>Payment Successful</AppText>
-            <PrimaryButton title="View ticket" onPress={() => onViewTicket ? onViewTicket() : navigate('ticket')} style={{ width: '72%', marginTop: 22 }} />
-            <Pressable onPress={onCloseBookingSuccess} style={{ paddingVertical: 13 }}><AppText size={12} weight="600" color={theme.colors.inkSoft}>Cancel</AppText></Pressable>
-          </View>
-        </View>
+        <View style={styles.successModalOverlay}><View style={styles.successModalCard}><View style={styles.successCircleSmall}><Ionicons name="checkmark" size={36} color="#FFFFFF" /></View><AppText size={18} weight="800" center style={{ marginTop: 17, fontFamily: 'CeraPro-Medium' }}>Payment Successful</AppText><AppText size={10} color={theme.colors.muted} center style={{ marginTop: 5 }}>Your booking is confirmed.</AppText><PrimaryButton title="View ticket" onPress={() => onViewTicket ? onViewTicket() : navigate('ticket')} style={{ width: '72%', marginTop: 22 }} /><Pressable onPress={onCloseBookingSuccess} style={{ paddingVertical: 13 }}><AppText size={12} weight="600" color={theme.colors.inkSoft}>Cancel</AppText></Pressable></View></View>
       </Modal>
     </ScreenShell>
   );
@@ -544,33 +642,49 @@ export function PaymentSuccessScreen({ navigate }: Pick<GuestBaseProps, 'navigat
 
 const TICKET_QR_DATA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAL4AAAC+CAIAAAAEFiLKAABOMklEQVR4nO1dd3gUxfufbXd7lwIJCb2qoBQhiIVeBBQEQZRiR1EEQRAsKCoWFBsI6FcRFUUsSK8qvUlTkV6UXhIgkJB+22fm98fkJpu9vc3eJVF+z5PPH3lyu7Mz78y+O+WtDMYYVKACkYP9rwmowP9XVLBOBaJEBetUIEpUsE4FokQF61QgSlSwTgWiRAXrVCBKVLBOBaIE73DvvSkf7N23z+PxlEfDmqbd0qrVi2NfoFc+mfHp1u3bvF4vhLBSfKWPp0z1er3k1pZtW/8341NRFJ3rVBRl0ICBA/rdFykxuq6PefG5rOxsjuMcikEIExMSpk+eKghCpE0sXLp4/sIFoV3QNO3GZjdOePkV26dUVX32hedy83I5jlNVtUO79qNHPEPvTp42Zdfu3eX3glqmpIx/4aVwBZxYZ+++fes2ri/xhUUHRVYsL+DQ4cPrNqz3+X3QgMlJyRBCeuvixYtrN6yPifE71ykFpFtuvjkKYhBC23Zsv5iezvGOrGPAGtWrI4SiaOLU6VPrNqz3h3RBVVRd18O2COHW7dsyMjM4npMlOaFygvnuvgMH1m1YL/rK5wUpinMBJ9bxeDyiKIrecqEMYOApzjqCIJDmIA/pfEPAcZwbShBEPO/UIwd4vV5RFEuYdUIIcw+e5227wADGedqghGGELR+bJzhi0ZFUIpwJczvQGGPzNBA1HF4thNAwDMMwIIQGhOaSDMOQWzaPMYDnikqybDS7NwtVls5yHMcwTBTVWmDbBcMwnKcx8hTGmIyMc8nSE+m+s65YB2Ms8EKd2rUBKOUI4ovp6YZh2BJXNTm5Qf0GoihCCCtXqnQuNVUUvaR1RVUa1G/g9/lCnzIMI/1SOvmfYZic3Ny082mRkqVpGn0rGGO/z1elShK9e+VKpiTLtjQHAoGs7KwSxxpjzDBMg/oNfCFd0DS1cuXKqWmppBKMcWJilRi/n/aobp06sbGxHMcpilI1OTlc/TzP165Vq/QvKD39km7obrjHFetACOvUrrNp9brovmkKwzA63dE17Xya7dzz1oQ33nztdfJ/Tm5Opzu6FhQUsCwry/LDDzy4a+sO2zrPnjvXpUc30lWfz/f9jz/8MPfHKGhDCJHVSlHV7rd3/eLTz+mtYc88vXLVrz67Pd+KX1aOfelF+qbDQZKkV8eN/zNMF3bt/qt1p/ZkTxmQpE+nfty/373kls/nW7FoKS0Z7o1CCGtUr7Hh17VRr9cECKEuPbqfOXvGTT0RtFT6edt5J8EwDK2fZVkIIYSQrh3huNZyHWMc3TbW3DWGYczVOvSakFfiUu7cBYZhaCWky+a77j9XjuNK+W1H9H4jYB0y60ZOT7EaImqLIqI6y2Rf4h4lUghckEQrKQ3xpTe9iqiGUs1v5YfQPUHYkmKxkrquhzvrsizrUtBgmR3NPxmGMR+yWJYNSBJ926IoRvHdI4QkSSKTZUCSSjlz/GuIknX2Hzywbcd2oaQVUTeMTu07NGvazE2d6zduOHb8GFllJUXW9bCbtRW//Jx2Po3nOABAVk5OUXO6ftstt97cyl60c/nypcXLljovmgAAnudPnj715ddf0SsnT58iVDEME5CkGV/OJE3rhgEhHDf2eXqIXbZy+cWLF0tswoJaNWu+MOY5XhAAAJqmXbh4YcYXn/M8jzEQPMKDg+6P4vh96PChLdu2unlB7du2a3Fj80jrB1Gzzrbt28a99kpMTIxzsUAgMH3yFJesM2/hgvmLFvj8fgAAwwC/zx+Odb7+9pvNv23xiiIAgGUYOkXput6pY8fRTz9j+9TfR/+Zv2hhie9V4Pl/jh59beKb9Iro9ZJ3wLJsQUHBW5PeJtO6JEmjnh753sR3aMnde3anpqZGyjp1ateZMP5V+vP58S9+OWuWz+9HCMXFxt5zd58oWGfnn7+Pe3W8mxf04Tvv/qusIwhCTExMiScLAIDAu5XZe73emJgYN0uVKIoxMTG20jkHyWyJ4lEKjuPCdY1hGL/p5GxZXKLboVtbZzkyDgghvz/s9+MMgXf9giJXqhD8/1hWK3AV4iraJkMIdUMXjMKPwCxasHzc5g/RLPnVjbBTDqlEN3S6mrAsG25D6ixNpkJb3dAtx3LShdAFy5kwC+g4IITKREBcTriKWGfC+FdHj3iGZRkAQF5+3uChT0iSxLKs1+tdvW7t/oMHaclz586RnalhGHXr1Pn68y/JdYTwhk0bu/ToJorWVU/XtIbXXbdl7UY2yAT/+3zGkhXLxJBVT1XVzh06vv7Ka/TKxHff2bz1N6/XixCqkpj47ZffeDwCaS4xsZg+8pOPpgUkiQ1ZYhDCq9evKSIM469nflWzRg3bcXhhzHNPDB7CsgwGgGXZ+Lh4F4P3H+AqYp1aNWvWqlmT/F8QKKBTAsuy2dnZGRkZtKQgCFRs7/V6b7j+Bnpr4+ZN+/bv94es8aqqxsTENLmhMb2SmJhouzVBGMfHx5vrjI+PRxiT5gRBuLFpM4a133/Uq1svXO9WrVtNCcMYq6oarmSN6jVqVLfnqqsKVxHrmGHZ7bIsG06LGyrF8ng8oYUxxpZ1xGFLa7ll/okx1nQtOv05Jaz0wtWrAVcp67g3X7K8Awt/6LpOeEvVNKP4voRjIztC0+bKxLQq6nPN1YOriHXOpaZm52STdSo/P8/NQZdhGFVVDx4+RK9cuHiBrnQY4yaNm5DdjKZrdWrVPnDwIF1rMq5kRCq3ZRhG1/W9+/YKHg8AACGUVCWJLrIAgJOnTgUCAYZlMMY+UWx4XcNwVR0+cjgrOwsAgBGOjY29pkED22IIoaPHjhqGARgGIZRQOaFunToR0Vx+uIpYZ9IH7y1csojIdRiGEQShxFfL8/z5Cxd69OlFrxCjMPI/Quirz2bWq1uX/Dxw6ODtPbrTtYbn+dA9sjNYls3Kzr67fz/yU5Llp54Y+sHbk2iBMeOe2/n7716vV9f1Jo0bb16zwbYehmGGDB9aOB2qaqcOHRf/tMC2pKIoAx9+MCMzg+M4WZYH3Nv/i09nRERz+eEqYh2e5223Kc5wXkHMeyYIYRT1OzRnQMgXXx8FXiBNENZ3qIfeJaY2ziU9Hg/HcbC4+dt/jgqRYAWiRJRcrOt6IBAosVggEHAvDVNVNRAIIDu9P8/zosdjaxCAMJZl2bZCCIvZbiKEAoEA3Sx7PR7zRyzJMllBZFl2ODk7Q1EU0oSua6GVBAIB2gWfz0fFP84bdkmWAlKA43hZktwTphuuX1B41Y0zomSdTh06Tp/8kSvFbJu2Lut8+IEHW996q+2cvPfA/kVLFoeuNRDC5OTkUcNH2FaIMK5atSr9WbdOnakfTKZHsJ9Xrdr55+8eQSDSmgkvvxIbEwMAMCBsUL++S5otGDns6fvu6cdxHEQIQfTmOxMZlgUA6JqWnJw8zTRi/5s5IyMjg+M4nudPnTn91ruFOlRN0wb0uy+lRQvy0+PxvPHKBFmRWYYxDOO6a69zSUn7Nu1cvqA2t94WTVejZp1mTZu51Ie7R+eOnTp37GR7K+HnlT8tmB/KOgihSvHxjz0y2E39yUnJTzw2hP48ffbs1h3biFcGx3GPPTI4tiQ9c4no1fMu+n9qalrLNjcTTpUk6b2Jk4Y+/gS9+93cHy5dusRxHMdxF9Mvzvii0J41IEnNmjSlrMPz/AMDB0VBSeMbGjc2yT/LA1fRtssBmqaFuxW1aZxFPSTLculZxwxVU/1+fzgDDDPZLMtS8Td2dBq5qhABlaUXgJaVCJWOO8b43wloZ27IZS8YhqFPhRKJg4iozhJb/DdriMAPS9f10ntEONyFECKMKe0OHx/P87STPM/TajEAXHF9uPkWyzAujbAwxgaEDH2QZT2CQI/TDr0wd8EwDEEQSItkWdQNw9w7IVins4+b+y5Q0XnUQAi5r8EV6/A8n34pvdMdXUtBFQHOyMwMxxOvv/3Wr6tXiaKIEExISFw6b6Gt2Zeqqt/M/IrsBjAG6enp7bt1ZgADAJAVecRTw54aMpQWfuTJx06cOMHzgqZpN6W0/GrGTDdUbtuxfdTzY4jVs6zIEye8+carEwizXsnKuvf+Aaqq2n6gw0eN3LNvr8fjMQy9fv362zf+RkphhH9aNP+W9q1JnRjgz6d/Wr16dXJ33/79Q4YPtdWLybLc7/4B2dlZLMspinJXj56T3pwYWozn+YzMjC49upXaDwtkZGa4XDHdzjoQwihc46wo7qlpQVZWVmpaqs/ngxAqihqO/THGycnJ1atVJz8Nw0hLSyMvUpKk3Lw8c+FLly6lpqUJgqCqau1atVySKStKalqq3+cHAEiy5Pf7qSrb4/E6zOqXMy6npqUSaXJ8fHyN6tXNZKemplLNeVJSEr2bnHzBobMXL16k0uSsrKxwTUMI0y6cB6Vevd3vtCLY65T39o1lWZ7nyWJUYsQJ8/90/eJ53rKkktMvz/MQQvcmwwzDkKdIneb36uxyRZvDGIcu7rROywrlpk7y13nD4PBZlgecGtM0TVGU0jOyLRRFcTg3RQ0LfzvMELquy4rCMgzGGDDA6ylaLzxCMSmA+afX41VURVEUhmFkRbHoaB1erWEYsqKQAhhjs6CB53lqN03LEIii6NCFwhdUPlDUEl6QE+vc0upmQRA85WMeoOl6q5Y3lW2dHMedPHVq89bf6JVAIBBu6Js2adKrR08ipOY5bvvvO3yiCBgGALB3/z46RXEct2f/Xkw+IIxlRenW+XayiVY0LT4+fsPmTbRwTm5OOO5peO11vXr0JApXDMDuPbuPxsYyLIsQysjIuKtHTzLOiqpmZ2dv3LyJ5TgAgKoqmqaF60Krm1oBhim/F5TSvIVDASfWeXHs82VNT/nC6/UuWb5swaKFRVdEMdw6O/ihRwY/9Aj92fzWm6gLFcdxdBLyerxTpn1EvXpr1Khx4M899Kl5C+f3HXhvrD+GEhBO63lv33739u1Hf7a9vcM/R495BEFR1ds7dV4yr4jmF8aPe+7lF8hOCzi6BT43ekyYkfg38P9D+uQeAs+XKH0Phaqqotfr8/ls90N0cYEQil6vqqr0NIQQ8vv87n1VKbwer9/nI4YlFm5jWTa6Ov9lVGjOKxAlrqJZR1XVgCSR04cco5g/O7Nrt2VzijGWJInuBgST7I4UxgiRyh12lF6v05FbVVW6YCmK4tLn3Pk0JCuyJElEamDRXSOEyDgAAAADfKLv6jRkZspbkL9wyeI169eazy8Euq6lNG8xYtjT9MreffvSLqRxHIcx1nVj45ZNhq4zDKtp2rXXXNOkcROe5wAAEKJ2bdokJiSSpwKStOW3LVQStnrt2kVLF5O3ixB645UJ1atXAwAgiBITE9u2bkOb+2nB/A2bN3kLTUXhpt+2kHOThU5VU0ePGNW8WTNAbNo1feOWTRBCBjCqpjW87rrG19/AByMQTpk29diJ44IgIITi4+M7tutAK+l/z7097riTVrtl62/5BQUsyyCIcnJzf9v2myB4SMlbWt1cs0YNrnCbrE2Y+EZ+fj6JM3TfPfd+Nv0TWsmMLz7fd2C/IHggglUSq0yc8AZdcDf/tvmHeT+RYTcM49WXxlPL1PMXzr/9/rvE0kPV1Pv7D+h2ezdyC2P8xttvXc7M4FhON7RmTZqZo15aUO6zzv6DBxYsWhjq3UJMW8ys0zIlpWVKCvlflqXnX36RDtnQIU/06dXbtv4Yv/+uHj3pz9RzafNhobEmxrh71251ate2fXDv/n0LFi8sjBTGMGKYiQdC2Oa21p3aFzJBXn7+2HHPy7LMMIwkyyOHPW0m7Js535IZkWXZ/Pz8xcuWkOuSJDVr3NTMOp06dCyiZN++Z8aOpqGZet7R4+67CutECL3z/rt5uJick2L7zh2/rF4liqJhGHVq13krGNgKAHDi5Mn5ixYSx2FN00YMG05ZJzc3d9GSxeT0EJCkm1qkmFln1do1p8+c5nleUZXsnNz/knUEQfD5fKGbPmfDUEVVyYiQad+97sxiWeZgGxWOsFCYxRuqqpJ3zDCFLnbmkuaVlDHFUXC2ItUN3efzkWpR8dBSiqI4LAsej4c8aBiGJf4Lz/O0d5aQTSzL+nw+Qg8KIUwURXKXYRlvmYShLA1s416Fhq8qDzjwHC5OmIOs2TLuECEIIQnFZemAZd6ilTt3tqwC6li6YI4UZumCuZiZZpZlkal3zk4pUbKOoiiSLJW4fSPy+OSk5NCPW1UVURSzsrMLFYQYx8bGWsS4pUdOTk52TrYtYTzHJSclBSM74dw8e/cdhmHy8vMKK8EgJzenSkKiGqMygJEVmec4cxhKc0wgjuNomGPZL1tGIDcvD0FItmi5ebml3wgjhDKvXCG7LhIVLzkpmSzHuq4VFBTQoc7JzTH3TpIk2juEcaX4+KSkJJ7jVU2pFO/ksxwl6/y0YN7E9971+0uY7SVJfn38K3/t+J0J0ehigHf+8cct7VqTiNGyJH/+v0/v7HZHdPTYguO4h4cMtnXylST57dff+Gt7IWGqqt5xd89Lly+Hzj0+0Td+wqvkOoIwOTl51fKVZPuJAV66fFmrtq3pOCiKQlZhXdevadBg5aJltLOWr+KBwQ+dPHmShGNCCEUdjpmAaM4731lo2iBL8mOPDt4dHHYMwOAnHz9w8ABxH8OoKLq0z+eb8eXML2d/DYIOskvnL6xRvSYDAAaYc1SKRck6mqblF+QjVEL4xYAkMQwT47e3vhMEIb8g34AGAECSpPKI6hCQJWC3UpC4a5Qw6sRuC7rhgBDGxsbGxsTS8z/LsuZxsKwLoYcDEwGB/IICUo+baIQlAmNcUFBA/pckCWNsHnZVVfMLCghbm5tjAFA1TVFVEGQdn+hzE5UHRM06JCpRiYu0cwGynNGNcHlIL1iGAXbVRhRSiY418RUPVXlGsVlhC8evLEWyDiIlh/dl7h3LsmVs6hUK9y7TDiV5npdkifwvyZJ5sbAEl3RvTuCeMLPW0CIShBCaT1XEg85NnaqqEsbSdN1Z7axqqiTLHsMAAJBAMObm6P8+n5M8UNVUSZZCX3boRTPTIITMB09BEMyHLPcpQZxeyW/btl5Iv2jrJbR77x5XUZl5ftfuvzwh8kAAAISwIFAw5NHHSawaTdPOnD07b+F8sr5KUoAGdec47sSpEwuXLHbTn73797kkbOeff+LgDswwdDkYjx1CWKd27XYmH6DtO3ekpqWVyD0Qwp539qiSmEj+j4mJXbB4UZgXj7t27trm1takzozMzA2bNpL/eZ7fsXMHZTtN08JZJAIAunbpWq1qtdCvRdO0uNjYnxbMp0NxJesK4R6EUEJCwh1du9HCBw4dPHzkCDUkWrJ8aULlRAAARLBm9RodgwKtUDhJk/s/NGjt+nWhYY4AAILAewV7n7pitQOgapput4lRZLlv77u//2YOvTJs1Mi58+aaw1DSW4ZhqO6MezzFFREuCWNM37esKP3u7vP5J5/Rwk+PHrl05QqfKEIIq1ertnX9ZjpJzJ3/05hxL5DNgaqqG1atbRwMzJOalpbSupXtThNjfPDPPdWDVoIHDh288+67CsVFACiaZtgSFiJNdsCcH74bMWY0DUPpC2pINE1LaZHyy5LltOSUj6dNnjqFbstkWSZelIoi39Gt+6If54drwukDFb1iTExMuPCZbpZEHCbaDQCAY1nL9MBzXLgwlNS+rqzgQBgIMdtzn1fFrCZTVTXGH2M7V2GMFdOSYX4KA+D1eJxlcW6AMQ4XhtKyV7No0Oj4cxzrHDm1QnNegSgRpYGpwzSAEDLvEKlDCYGqFtqrK4qi6U6Oeaqm2Z6rnRH1/GQmzPIh6rquKAoDAITQotkgunSOZYFpj0y7oCgK7bvziLmxE1UUxf38ZzFa0jStcP+uaZal3zAMpbhVa2FzJRmYOu11/jl2NCfH3mJy5S8rZ307O3Q3ruv69Y0avTexKOTMtz98t3T5MlEUiR7n02kfE6U3QigxIaFRw0a05MgxoxcvW0LiBVeKr/TZtE+8YsSCsiXLls358buIMgcSS+FPp31SuVIlQliVxERzVKXjJ45fycoiB1ePx9PixuZ0TC5nZJw8fYoL7kCbNW0aGxNLbsmKcuDgAbrDnb94wdx58whhGOPNazbUr1cYeDA/P//w30dKPKgjhE6cPLFwyWJSiaqqb7z2esugDWhWdtYzY5+lZ4tLly6dOnuGEKbr+pT3PiTRn4i8p1nTprTa1LTU8xcuhLaOEKpcufINja4PR4/TB+rw2KHDh6CdLARjHBsTe+vNt9Arazesp98iwzC33XxLQtBeIhxI/IC2bdpEGvYcALBn794o4l6zLNv6ltvi4+Ns7za8rmG46FxVk5PD5ajyieJtt9xKf+78Y2c4wuLi4lq7ixmQk5uzeesWIuuTZHl0dpGORVXVbTu2U00I8aAgtzDGLVNSrjd9pWbUqV2nTu1oIoVFufd0kPxapjHLHOvyoERifDpIY6MgzBmqpgJgzzplAqMschgihESvSK2RLJmXvF5vOMlquTifRPeY+xiOEEKSLQZjDBjGYSOCENJ1nfhMRc0BTqpyjG2rJStpeXuZkd6RXVRoONUoKrH4cTvTXx69c1ujYRhp588DgIlrauaVzNDA0rZITk5u1LCRzydiDHieS01LzS8osNGGYhQXG9uoYSNR9EKIEhMSzF9PQUHB5cwMlin5PHglyz6dIsZYFEWzO6bpFvB4hHOp53JzcwBgMEYxMTFVk4sC81zOuBwIBBiGBQBzHFe7Vu0odCZVEhPJOJAWL1y8QPYlGGOfT6TOrACAzCuZ+fn5pDmGZevUqk1ZhAwRqURR1JzcnNNnTjMMCwDIyMwIt21lGOZcaqrPTj7nAIyRz+evXq1auAJuDUzTzqd17H47seQA4V3jNE1r1fImc85BMyCE7bt2Tk1LDf0IJEn69quv77qzp+2DC5csHjFmlBu1XDjCVFVtfettZp8VC9ntunZMT7/EcZysKH179f7ysyLv9KdGDl/+y89UJLhtw5ZSKroBAF16dDt2/DixTe7YvsP87+fSW+NefXnOD9+T40JsbOz2jVssOaopHn/qiVVr19AzgQNDk3AbEVGoqEq3Ll1/MMlsLYgsSEopdbyETW0rcZ+nrjyAMWaK+mfTCsM43Y0OZdKcS5LI5x4pec4FKkSCFYgSEcTXkSSJLljhoGqaw2aeOFdLkhS6YAWkgMPO0TCMgBSw9VnBxcNQhjjTyBhhAICiqg6ElehME5AkjFCoM03UIHUS70+LPFDTtIAUIJZ+xIAmivoNw3B5qrKOGA3HqSqKY9RLt3udvLy8WXNmY4ScA7hAAxKPxtAjGHHb1nUdQshy1tlO13S/3w8hFHgBYeT3+Qc//Ajt0qEjh3/+9RfBU/hzybJlqWmpHMcRueLDDz5E6/nrr91bd2yjIY8efuDBhIQEShjDMLb2GwY0Zs3+Op/kxlaUPnf1Mu91lq9c8c+xo7zAY4Sps2boTt89MMB0HKAB69WtN6j/AHp3zfq1+/bv5wUeY8wyrCAI5B/d0Btff4PZreLxp55YvW6trWD25ptadWjf3g0xO3bu/GPXn9To7NEHH46LjwMAGIZxbYNr+ve7L9yDbmed+Pj450Y966bk0ePHbuvYNtTxCmHsEYTDe/ZXrlTZ9kGiOff7/QaEyUnJDw66n7JOsyZNmzUpEoDu3r379JnTJAp1YkLC86PH0ltfzPpq45ZNQtBw8+knh9eqVRiI//DfR9p26RBOpefz+cId7Pve3adv8P/8goKmrZrLsuLygGkLhPGBP/fYHvcAAHd2u6PI0Bbjxi2bX87M4DlOkqRB/QeaWSccdF2/9eZbzMPiAIzBth3bCxmUZUeNGFklsYqbB8v+uK9pWow/xjY3jCAIiqKASmFICWrOIYR+Rx8XsyDbEmfZon6SlaK1jBBWyuVGURS/z88ypbJpdE5qZIYkyz6fL8bvJ+nc3BNva+hiX9IyYmGCUIeiYptcgShR9rMOy7K2jldmS2RbEG9zgjLJvwosduYMYybMIrOnERhLdBAjldjOOmVuYW3ZMloqL6u2SI9Ir92bSzuxzkuvjd/55x+hZkeKrDz68CPmANLDRo04euyoIAi6rl93zbVb12+26xWGEI0c8+yVK5kcb91EK7IyasTIMaNGswyLAeZNCWaiBsdxjw97MmjAql/fqNG2DZuZoEh6+mf/W7x0MVHpe73e77+ek5iQAABAGB08fKhDt86EAEVRPpj0ftvbWpOnEhMSVi//BWNkG/Bx9PNj9h88UMoMJlM+nrpi5UpiNYARzsvPI2dPURS3bPute+8etOSFixddLmEjx4w6/PeRUPtJWVYeGnT/js1bWYYlEXmfe+nFy5cvczynalqbW2/74J33wtXpxDpnz5078veR0H2lJEmXLl82Xzl1+vSRv//2eDxkP9HwurDx6M+cPRNOmhwfH98ofAKp6HDq9CmaO6hypUpmU4qEypXpPolhmEYNGxKjCwBAalra4b+P0DCU+fn59CmO46695ppwzfl8vtK7tF68ePHw30eotR593wzD5OXlZZu05RzPu9ytnz5zhrwgy/UCSeI4zjzsZ8+doz7nNR3zSJagMxPsTH0t1lvmks6KPcMwSMlQ1iHRIRyIiQ60ISIjMd9ysLNECNGOC0bJabkoysQVmuM422EH0TrugPCv0hJMDiFEXxBEJeRQcrqn67qqqqECDFVVHTTbzgswMfEnGw5LQCv30biMoLWeHuKzQgz5Qtk3lGZyzOFYFmPMFPc/Iu4mhWFE7GoLBzJiJRZzDjJPWo8iQ6B5UrHQ7PBSLEnB3e+fnN5W4xsaB6RAqB+4oqo0tZ0FDMMEpMDe/fvITwhhvTp1k4PGUAzD3JTSsnatWqRjefn5x08cpy58x06cSEqyN5syAyFUp1bttq3bCIJgQMMSA6VWzZpt27QNTa+n63r9evV2791DmoMQ+v3+tq3biF4vsSQ3f38JCQltWxdWoqjq5YzL9EELJVWTk812Uk2bNAUufMFwcXengkDB0WPHKGHxcfFtW7eJVIig6/rhv4/QrW56ejp9CwCAgGQfjpNl2bPnztGShGtdck/ZhGbqec/dB4LbQ4wxnQkCkjT1/Q/N+WDM2P77zvvuH0AXdV3X3axZiqKs/2XNTS1bRkrkwcOHOt/RlbySgCTN/OTTBwbe7+bBJ4YPXbJiuS9k2y7J8rAnhn7wzruRUmLB73/+cdc9d9P4Ot/M/Oq+e/qV+JQFWdlZt3VsR60ELTZPJDGg7YOGYZiPw7SkoipdO99eNppzlzBLrgzHQNcWYZRLx02MMXFTjxSGYXi9XkKbEUmIFo7j6INmQJPff2lAvD8pYdHt+SwLN0mX5ObBqM3cKkSCFYgSZTPrkNyLRPjNsSxdyLFjxnKBF8JlbLR4f5Y5nAmzwPz5EkU9oViSpDI5FQqCEAgEiHYlEAhEZ1zrPlguQkg26eot/rJm709nFx+3rJOdkz314+nIThSGEHz4/gcff2Qwx7EAgPMXLnwy41MyB4oez9IVyw7//XdohYauJyQkfDb9E9vZMiBJU6ZPdbNlu5KVNfWTabYCOozQ2FHPJtt5LIgez8Ili/fu3+9cOcGhI4epPjU+Pv6tCW+Qw6BuGAX5+S++8jLhQsMwnhn+dDjvgvWbNqxdt04I4VfDMCrFx386/ROSvFg3jNtuKfIn0TRtyvSpBQUFDMvqut6yRYo5Kd93P3x/+O8jJEiPLEsIoRKHyzCM2rVqj3q6KOXl6nVrN2za6PF4iLh/wvhXEypXBgAYENaq6ZSQxS3rFBQUzJozG0KDCTEQNgx919ad1zQoFJQdP3Fi+qeFftE8z+/844/ftm8PrVCR5T69er/8wjjb5hRVmf7pJ7YhRS3Iy8v7avbXoVQBACA0HntksC3r8Dy/bcd2c0oAB3g9HvJeMcZ+n88c433ewvkvTXiVuHarijLwvv7hWOevPbs//+oLf0iiP1VRbu/c5ZVxL9s+ZRjG93N/zLiSQdLGDuo/0Mw6q9et+WX1KjGYGT50Ix8KhFBiYuKDgx6gV85fvLhm3VoaemdQ/wFJVZJKrAe4Zx2GYfw+n63uxjAE8x5NUYvNcmGlW47eEe71twzD+H1+Ww6zxNCzILqM50QaVCxau99P9Pyco7xOEARa0gwuJFq7BT6fz+/zcxzHhCyyXq/X7/dHqrGxLLKW9dF9vpII9joWQZaTEbWjyMtlGRxE6HVz087TkqWkQxfcHLhC6TETGVGX3cpOgjTbjka4IYquCwRlIxI0g2EYURTprOPgKkVKlvhJh35DoZXQ4LeWB3VdV1SVdNFZequqKimAAdB13SeKHio4KC7PEL3eEg2/SY4I8xWe532iSL57lmHM1JrlW+Rd0ZIAAE3T6Cu0xEoyQ1FVr9criiLHcaB4KiRAgt+KojeSWccSBgqQIMCiSNTAHMcRcT8IZsN0mBHdigQhgtlZ2bToD3N/eH/qFDL9Goax7udVNwTjyhiGkZ2TXXImQYw9Xk+leHu7L4RRVla2PW0Yv/Ta+N379hKVPoQwy6QRtCAhIYFsU1RNa9Hsxo/en0z54/0pH/44/ydfUHO+fOFSElXJmWiW5cw+Yoqi5OXnM8EorJUTEqg65fSZM/0fHESODrIsP/XE0EH9B9IH73tgwKnTp4nWz+PxUM1rsUFAyO/3f/vl13FxcQAwAGOvKMbHFbmo5ublaqoWoasD5nne7J0TCAQCwUwJGKMhw5+6cOECz3OKpnZo2/6zaWHD+biddTiWS0oq2j3FxcWF4zme55Nd6BOcwTJsUpWwZo75BQXp6en063GQfWVmZpJ/VFVtUK++ects1nIzDFM1OZkYXUQE0TSRWGBAmH4pneY5ZwBj9k6nNDMMo2la+qVLoTUQP6ykpKT4OPsgtOE+vIgQExMTY9q8Z2dnp19KL4zWHv6bBFHLdcpDy+0eLMu6lJaaM6JZ1j4L67uPP+ISjEmk60wqEyZhJble5oQ5gPixc0GUkC8yujYYhpFlmVRtGDrC/yonOedJtDXLVUOi5iCESPxAl5vcUsJ9ZkkLSm/yVk5wYp3de/dkXslkQ9xiIDRUTevX5x7RS3YbKNyMagHGeNuO7bIiMwyLIKxatWrLFiluHrxw8cKBQwdpXD4S7Sa0GISw4XUNr7MzxdJ1o1q1amvWryXdgdCoVKlSvz59vR4PBsAjCObNY0Zmxu69e0hzEBqtWt4UbglOO3/+0JFDpCRCsPWtt9kuIhzHHT12dN3GDfRKIBAo0ayCYRgI4Zp1a2NiYgEACMIaNWo0b3ajbWESJAUhBBgGQqNBvQbXNyqKivLHrj9zcnNJHP9K8fEuY7I4w4l13p/y4doN60K5XgpI48e9/N2sbyJtDEI46vkxqampvMArstKrR8+5c35w8+CWrVuHjhweExPMaegVbXf+qqre06fP6Kftk6kcOnK4/e2diOFmICDNmjHz5edftC25e+/eAQ/dT0K0SJK08Mf5Pbrbh5HfuHnjiDGjCWGqom5YtdY2oanX6124dPHchfPoFZ9on/HPDIZhVFUdPmokcWGTJXlg/4GzwqRqz8rOenToEF3XGIaRAtLoZ0ZPeuMtenfCW2/s2v2Xx+vRVC2lRcqm1eucm3YDJ9YplDiFOi7h6A2qfaLP7/fzPM8y1lOiE5U87/f73Wi1LKuS5Zbf7yeNYuy0XeM4ztycwzs2E8axTpuDcKLREkGVUwxwShVDZLY6yduNreZ/oij6/X6Px8NzfFmtgBWa8wpEiQh8zqk7nCRJDh+3U2M8r6iKJElkwXLpxgYAMAxDkiQ604nesEl4HYAQkiQJIggAkCTJoQYIoSQFw8jbechHAV3XLbm6KDiWM0/AmqbZGiTJkuxw2hK9oizLGlmwJEkr/oKIq78BDU0tITW6rARfkFLCC3I1KBDCqlWrvvvm20yhEaRxbYNr3TwIAJi3aMGq1au9Xg9JPPbWa6+Loki3yeaSX8z6ascfO70eD0IoLi7+/bcn0QHt1KHDornz6DZ58rSPjti5hjjjumuvnf/DXLpN3nfgwOChQ+g2+d2Jk2gOn1YtWy78cR7dJm/ZuuXbH77zCgKJzPjexEmRNq2q6qD7BtzV8y7bu8dPHJ/0wXtEUqyo6rAnhppjxVMgCC+kXxz85BCv17psQYhiY2O/mfkVwzB0m2wu8PYbb5m3yeHoZBhm+odTJFliGBYh6KwHdcU6GGO/z39Ht+5uCltw6PDhpSuW+WNiMMYeQXh/4qSEMJK3v/bsXrZiuc/vh9BIrpI86c2J9FbNGjVr1qhJf34zZ3YUgqVK8ZXMSZO2bN26dMVyv9+PMfaJ4huvFmU/TE5K7tG9yLV74eJFy1Ys9/l8EBo1qlef9ObbkTYNIby+0fXdb+9qezc5KYl2B0KY0rxFuJJr1q8lg2m5bhh63Tp1P54yNRwB5oCYDmAYpn3bdm5KgogWLEvcQ5cozJMoisTnXNXCzoEkHSEJnuW8lSsTgSTJY0gIE0XRYePPcVwRYY4BzB3gYMBlsQ112AxACAklIZXzXo+X+CpFR14UiKClMsnA43BaIakDKRxKOrxmN/EGCaifMvnHoaSlOTNhjMkZ2eJxjIsncHQvNS3bTEflB7esAxG8fPkyY98rnFA5wSW/Z2RkFGpGQ9SflStVql69uk8UIUSVK1e+nJERbu7RNC1cHLWCQEFGUG8FAE5MSKRvWjeMnOxsEMz9JAhCjerVg+rPYvtuTdNycnNpE2ZjRYTQpcuXSK4djLGu6zWqVydqYFXTzEdinuOqV6tO1Z80FLczGIbJzculXWAYJjExwf334AZm/TTGOC421mycmpWdBSEk2laPx1PJTi9bSJuDAP7hIYM3bN5IpmgmfIJgwzB+WbL8+jDxud96950ZX3xOIyBTXw1VUbp37WaOgKTrOkSIvKKc3JyefXsXhBG5Orjd8BzHBZkYQrh6+S/Uz3f/wQP9Bt5HjC4kSXpv4jv39buPMqDZ3WTD5k1Dhj3hC8p1zM2Zx0GW5UcefPi1l18hj5HttjncmNnogud5Psw8+udfu/oOuJd+JwLPsyRfJEKxsbEbV62lEYl+XbPq8aeeDA0nTcxGt67f5OYDPnrsaK97+5KSkiS98cpr1NsJIdS9d8+z587yPK+qSueOnWd/MStcPRHsdcId6gzDcK8Aouc9RbGmIDCLzLxeL4mUFi5xXLj6dZMOy7KCEHNuYrMtKwrDMKGefuaS1GjVYhFGx0FWFIxxuEoiCodjhqbrQNdB0I23zJVrpAuEdWRFsWzCVFUld0vMERFZBNOIrjsXdg69SczVoogY6mxASCssTWRQcxcios0lXA5RKZug4xAaeMUMh0oiEgmGm3WcvDYtU6gcTMGqyLKDxMnZNURVVRrYi2UY85ZI13XTrGM4EOZgo8jzvCRJttZqDFMsuWR5nGg0TSNZARCCHMeZZ51CWWXwjXpNmSUZR1tvMzwejyRLPC8AYkhUPM95GRuYIoTi4uIeGvSArUEaQjDRZF+XlZ31y6pVXDDQ5OEjh2mXWJZ9cOAgsocwdL1p4ybmerbt2H7q9ClSOCBJNMmKBRDC3j3vSg5GU88vyF/5y8/kf8MwWqakNG/WnPzECBG/EJtu8/y2HdttJ2QDQlmSnx46TLBLuq4oyvKfV5CjE8/zfx/9Z+78n2yIRCihcuXePXvRK/sPHth3YL9QmCcR9OnVOy7OJiWFYRgd23cg7iXEfNEsDmhQv8HTQ4dRj5zNv20mmSVZlg1Ige/n/siFxPe0EgaRrutPDXmSiEY1TZMVZc6P3xPCEMYFBQUuj3huWScxIXHSW65EYalpaaOee5aaAHs8AvVFZ1n2jVcnhLNt+/b77+YvWmBO4GjLOrquP/P0SGp7cOny5RU/ryQlNU3r3rVbOM25GcQPa+4Cm+yEsiwP6HfvN2G2h4FA4JfVvxK29gjCzt93bv5tix2RWtPGTcyss2rt6nfee5dI8zDGbVq3sWUdRdMeGDCoT++7bVtv1qTph+++T38++fRTp06fJqyTm5v7wvhxJW6LNFW9qeVNG1etpVfenfzBK6+/RsWM/vDhOC0oe5Egy7IxMTZhKAlkWQ7HOl6vN1wCRwvMG3aL241L5ZpDAkc2JLOkGVLx5sI5bOu6YOmIIAgxMTHkcIQxDhdSiXGdvAcUt2xkGMZNIh+B5y2bd4ZhKGER4f+H9KkCVyFchWZyH/q7RLj0m8MYa7pGc0eaE4OB4jExSIaOQlmRqjoEwUC4mM8Kz/NRZBYiLnwlejSHxowyoEGjPFmcocxRbaIIyvRfwYl1Jr05cdxzL5DEhSRNV2laIjL7wU8OIS9e07TWt9722suvhJYkCRy/+HQGPTpt3Lxp8vSpRHfj8Xheeu2V2JgYAIABjarJVX9duoLs3xGENWvWDK2Q4IZG16/9eRXtxcxZX6745edwUplwSEhIWDp/EUbI2YUFI0xSD1E8+sDD3TrdTmR9AOOaNYrC9DVr2nTdL6tpaKZfV6/6Zs5sr9eLMfb5fF98OiMuthxzvEUNJ9a57tqw0SSjA8Z4z769OJid1db5iBQTeOHWVjdTufCZs2fpMZtl2SN/HyE/SarRlimuwjTF+GPM1p/VqlaLQo0q8HxKMN1mRKhRvUaNMFEdY2NizYTNWzh/x+87C5MaxcWFs/L5z/HvKVoJ6IJFtEjhimGAVU3zB1nHIvGkD7IlOWw74N90UokINFITQsjr8ZQmGUW5ouxZh+M4GpYMhDhA0RNQqB7KsiCaeSI6LboziPJSD3Knubn/drfhMA7WkuWWIMwN3LKObuhnz54jCRwRRokJiWbvzHOpqWSjhzG+mJ7epHFj2uHMzMys7GwyHAzDNLyuIc+TyKBaQkLCsRPHqVo4Ly+P8gGE8J9jR6nc9uLFi+GUWZqmnTh50pZmDHC9OnXpPKcoSmpaKtFMIYxEUWzauIkoFurAz5w9S+YhhmHy8/NpnQijWjVqUv9ICOGZs2fDhdwOB4RRUpWkcN6lsiKnpaVRlZlZaY8QOnb8WHyc/cpeELAPLvnvwC3rXLp0qVuvO0m4AkmSnnt27CsvvkTvDh05fP+B/STk9s03tdq8psjhaOJ7kz6bOYMY4/E8P//7H2lazS3btrbr0pHKP9hgODCO4/Ly83rd24eesJgwwWN4nj9/4cLtPe3NFyGEW9ZuvO7aQlvYI//83bNvbxqG8tOPpr0+fhO5ZRhG2y4d0i9d4jhO9Hq3/76T1inJ0txvf7ijazfyMys7u0ffXm4C/5ghSdIbr0wYNWKk7d0DBw/efd899ExAx4FlWUVR+g0aEE4DGhp74N9EBAsWWTWIN6tl4By8TS3dNi9SJLRCuMXIfVJjl2dsQjn15DWTZdn3mD15QztLKomIdZzLmwkLxVV7Vr9KyarA1Y/IEjgaELIMEwgENL2YvEtWlIAUMAxD1azpCC0wi+d5ng8EAnRa8nq99MvDxdMyukfUnnIOMC8KFvWCRVhqzizpHmbNP1FEmE+UPp/PzQxnGTGe54mzRyhCl4VAIBBpc8A961SqVOm1l8YjjBnA6IZ+a3EL+2FDnryccZljOYigOWW3GQzDIIQ+/vR/MbExAABDNzwez8TX3xT4wje98tdfDv99mCSLiPHHjB7xTGig+BLx+64/Nv+2pQy5RxCEBYsW7tq9i/yUJJmq9HVdb3VTq+5dirwX5i6YZ5s8JRTfzJl9JSuLJLK8cOEifUTV9bvv6k1TDmq6Nmv2NwGpBAd1Eh/zuVHP0gABe/bvXbN+nSdkHDiOu3T50kefTCM/dU2P8fvffuMt8hYwRrPmzM7JyXHzAbhO4BgXP3L4iHB3zbERHYAQmvHlTBy00+vbq/f3pmDgx04c339wP4lW5PP5nhs1JgqJhiAI6zasL0vW4YUly5fSzRDDMEXh5Q0jpXmLZ0zRQDdv3XLm7Bk3rPPlN7OOHj9OXi1rChes6XrPO3v0pZpzDH6c91NBoMC5NoRQXGzc6JGj6JW5839auepXW9bJyMj48KMp5GeBFJj+wZShQ56kBRYuXZIVJhqEBf+2SNB8nrIMsXmvijGWZCkKdW50bqnOcDjFWGSV7sXTJC1jKIszxX1rJFlyaWCKMTY702iaFu67Y1mWDiwufo6h+eTcoGKbXIEo8W/MOrZRNm25O1yozjKnxFI/wzAYRNxuiYVpAYfOgnKzcTZ3x2UTTNDTyM1QOLHOC+PH7fjjd6/HAw1Yq1atH2d/R5fA+QsXTPv0E6Ichgb89quvachtC0YNH/Hogw+FhsTGGFnWozdfnfDCmLEMw5Joj+azzKq1a96a9LZFF22L3NzccMZiTW5ovGPTVjI6CKPv5/7YunMHn+jFGHg8wqwZX1aKj49IRowxig/jv20YxrXXXPPtl9/QkktXLm/dqT3pAsbgg3ferZpclRBz4NCB4aNGlq1w7957+nXs0JFK6oePGkFjzpvh8/lmfv3VTwvnE6pYlp324ZQqVaowgMEY+Ryj0jixzvkLF44dPyZ6xdAoa9k52UePH4vx+wEAhmE4GKgnJiYmlhwZFAAAkpOTbSOrAwDy8vJoc85wiIDn9Xob1K9Pf6qqeuz4Mb/PR3bldevUDWfIHAVIXNL69eqZrxw7foxaCdasUZNm8srKyirzWTY+Lt4cao2YcIQWYxkm80rm5cuXCVUcz9WuWbO6Y95GCifWoZkEQ63ticqacHH5+XzYNldWYBiGJp3keT66pB4OCH1VtAsWV+XocjSVkhgKjuWI4J4I9w3XBgVR7nUghIqqEHdGwzCobKacYG7OAotbqgEhNLnwuec2r6d8lUGGYSiqQq0EzYTxPK8ErQQVVbFoRYhRorOyhUgmo/PsoaHHCeu4H7EoWad2rVpdOnQi0ggI4T/Hj2ZmXQmdeyBC19SvX61qNfITY7z/4AGiY0cIJSYkNGpYFCrxxMmTmVcyiVGiIAgpzVvQpad6tWq0OQsURTlw6CD5HyFUt3ad2rVq0Z9///N3+qV00lx8XHyTxo1tu4MQ+n3XH8T0DCFUJTGxYZjcx7qu7z94gBzCEULVq1U3r0oOqF+vXudgFzDGh48cTjufRgi7cPFi5w4dC+PrKEr1atXoUyzLtrmtdW5errOgBUJYqVKl3//8gxRDCNWoUaNeHfskm8UeRKhB/QY1qlcHQZeVg4cOnYk7SwirXLnyDWH8wUHUrHN3r7vv7lXk8NGtV4+9+/aG2h0HJGnaB5OpSzOEcMiwoUTeqijKXT16/Dj7e1r4w6lTFixe6PP5IITJScm7tu2k++jOHTt17tjJlpKL6eltOrcv/GQVZWD//s+OKJKMdb6z66HDh4n9ctvWbX5esjy0BoZhdF1/bOgQKqvsd3ef2V9+bdtcdk5O/4cGKbLCMAxJ4PjhpLCZwM0YdN/AQfcNpD/bde149OgxQliXTp2Xzl9k+5QoirM+/8JN/VnZWS1ua6VrOjFtGDVy1Duvv1niU4qiPPbwI0MGP06v3NaxHfGGU1Sl++3dFvxg42VGUDaHc0EQbPNCwJAU0STjAZlaLXoGUgnJROH+uGHZoYfaE4qiSLZrzhb1tEXsaF3FMIzoFUkgTuRo6OgMj+ChhJWJC6mmaaJX5FiOTBgRpG82jRhCyOPxFL4gpgQfhAqRYAWixL+tiJBlOSAFeF5QZNkyQxgQknyOEBpRqCAILNOAqqoBKSAIHjUksAZCiOrtmUgU1JIkkUAZkiRF7WOkmAgrE+WJKIok+iTDMJLJHoHAvFUyJ3AMBAJRt/6vsg7Lsu+8OVGSAgzDQggLAgVjXnze4yn0rbkpJaVLx44cx5PII1FkOvN4PKvXrklLSyM/EUJDH3/C4/GyLIsQlGR57LgXBIEHAKiadv11Db+aMZPneACAYejvTf4gNy+vRLVffFzc9MkfkeBFBjQaXdfIuTzFmvVrV61ZHfShBiOfGi4IHkJYQJLGjns+dO3DCHtF7/gXX4rxF5q3Hjh08Js5s202BhD5RHHahx+R8BWGYVzJuvLsi8/ROMvnUgv1+YZh1KldZ+yoZ8l1wzBucudPEop/m3V6m6J4btu547mXXiDxqgNSYNHc+eYwkVGA5/kDhw7t2buX/DQg3LPjz7p1CjMqHjpyeOy454n3f4EUmPXZzPsHFCn8p3/6SU5ubolNiKJ4b99+UdC2d/++r+fMJkyAMd73++4aNarTW2PHPW8OoEFAQjM9N3oMZZ2z587SSszQDaNenbrvmAJ3zvnhu6/nzI4NlqRudAihhISEAffeF0UXLPi3FywzDMPw+/xEb1BiQD+XEHheMEX1Mi8ouq77fYXR2hHGZi23qqrlpDUrIkwQzJ01h+MkhIWKHhBClmWU4zhaSbHKDcPrLRaGEmNsWxKUXVahcmEdSpwzleQsQGUkZfLyzHo7Swbe0BhE9P+ryv6XdoEMDhu+CxaYexGdfD+icYiSdXRd13SNepeZWcRsDsKyHMY4IAVC/dAwwLqux8XGiT4RAMCxXJmcUT0eD900IAgVRQlIEmnbbH/JAKCqKg3J7n7WMdtxYoAFXogq+2z4+gHwer1kKBBCMTExAUniBQ/pgoPxLsa4oKCgyNowmOCyRGi6rgdfZUQfcJRv66cF896d/CHNn5uXn0dGUNO0lOYtfphdaPuHMf7si5k3t20dOnOqqtKhXftd238PJj/EsbGuYnw6QJblJx8fMuKp4YW/MRgy/MkTp04RPYkBDfqafT7f5OlTP5nxWfBRnJuX58azIis7u/e9fRRVZQAjK/LDDzz0apg801F34c1XX+/buzehX1aUBx97JDsnm6iZNF2zXYN4ns/IzOh8Z1eq+VdVxU24GQDAjC9nfvHVl7Rwbl6uy284StaRZTkjM4Oqss2DbkktiRDKyMwIPWwriqIoShQ5Ex1AdODm1vPy8zMzM6malk7IDMMUFBTk43xa0qVHDkIo88oV4oclyXJBQQmmn5ECYxwXG0u74FOUnJyczMxM6skUbk0hhNGfDMu4DJkrSZL5BbmP/hF9Fr5wrkOhM55tyUhdmVwiVJ4Rjs6o9zfUD6vEFIfRwbz6mzMquiEsiuacvcAc4MQ6qqbJsowRNgzDssoahiHLcqjPM011TKHrOsmTaCkZGvz2X4au67aGFrIjYV6vV1EU0iNZlp3d5os1ZxSNQ2h8HVmWCzVoslP6GcuZ0QE8z4dTkoQ609i/IFVxji/mxDod2rZLqFxJ4D0QwapJyebaGzVsOKj/gFBDBcMwrmlQLCdKixubD7QrqeuaJdrI3n370i6klcj+EKJ2bdokJrgyHwsHA8KWLVLq2umWNV27uXgmvd1791y4eJHjWIyxpul39+oNIWQAo2pa5cqVV/zyM/GiBwA4+BI0vaEJHQcMcKwpRUhSlaSB9/UnUS9VTa1X114VDyGsXatWyxauJHhnzp45cPhQqJkKiTr465pVheNgQK/Xa/+CDK1Zk2YOTbjNc/4v4Mmnh81fvNBf0uZOVpS1K3+l2SvPnD3b+c6uhK0lSRr3/AvPjx5LC3fv3ePvf/4J/f4KJOnz6Z/07+dKMjb4yceXrFzhF0UIYc0aNQ7s2ktvzVs4/4kRw2ODGwXqwqfreuMbblj382o39TtAkqT2XTtnXsnkOE6W5YH3Dfjko2luHpw7/6dnx70Qa6fPQQjRNaRAkqZ/MNnsTOMe/6VI0AKv1xvjt5dimcGybOl3GExIPpiSCQumzFFVlarZEUIxfn/UGrdI4V5qGp0zTUS4ikRhFfj/hato1tE0TZILZXSgeFQUA0I9OEnIimJegLweL93lSbI1s6SiKJIse0K2w5LslMDRAoftl2EYkizZHBdCwlD+t1BV1VayL8lS1OdcJ9aZPO2jfQf2hzqflgk0XW/V8qbnRo+hV8aOGv3AwEEkUGNBQf4L418i4hNN07p26TJkcDB7CoTzFy34aPpUQRAMCBMSEuZ/P5eGoWxQfJM+9YMpBQUFobmYIIR//rXrgcceEV3Igg8dORxOZNzt9m7LFywJ5S2MUF5+/qNPPs6xLABAUdUHB95/d6/etMBLr71y4eKF0G2soqojnnq6QztXqfCmfjJ99949HkGAECUlJU1+931bLjcM492J79SvVz/0FoRw7/59Dwx+ODQcp6brKc1bvDj2+XCtO7HOrt1/rdu4Puq8c85QFAUUX2WbNG7SJBj6X5Ylkh6BxD2tVbNW5w4dacnPvvh805bNXq+XhKH8ZErYneMtrW4Od2v9xg2/rF4V40LkKng8XJgpqmaNGuZYpGacO3du6Ihh5F0GJOm2m4sFeNi6feux48dt9+99e/cpkSSC3Xt2/7pmtSiKxJQi3K4FIdT2ttZmM3Az/tj15y+rV4U6KilqCYZETqxDbA3LiXWAYwxlpbhwyLI95HleFEUSVCVqFRLLsj5RLKuk36HQdF0URS6Y2coi3SeGtqGsE2qS64DCFySKhmE4m+Q6SGhIxDSbcSjJwDSCvU4ZeCoxgOdctWgZPgeld9RLNULIMAw3nbIIvl12wQLL1gpCaJs/JaLkYqQSAufDl3t2pEnESqzT7ShwHBcucE4kwBmZmeEIysnJkZXCDW9ubq7ZX1qSpPRL6bQkjW3OMIxhGOZbYRvG2OPxVEksCp1ZuXLlOrXr2IYoDCEsWw4GD0QIpV04T9JFY4xj/DHhfIfNYBgmNy+viE4MkpKSZFnmQ/zXJEV2f9RPSkqqU7uO1+slqZAdWr98+TJRF2KMBcFjDiFqQfVq1QmfqZqanGTvjEvginUMw6hVs9bGVWtLKVAxDKNLj+5p59NsdbOvv/3W0uVLxeDmwzAM0pwoir+uWb16XVEyFQghmUt5nk87f75Dty4lNq2p6q233Lrwx3n0ygvPjn1u9Bg3U9bTo0euXPWrTxQ5jruSldWtV2Eea1mWhwx+fOKEN0qswefzzfr262++m01+YozXrPi1Xl0bWTYGINy+KhST3/0AYUy7EE7jLQjCkyOG0eQ9zZs1X7l4qU3TGHMct+CHubVr1SaUOAfXdTvrEDfbUiosnR83DEPTdRqh3VyYJCO2rQdj7MYwWwvRWLnX+FnIps2F1ukAmpgYAEBclUtvn+S+C5ROXdedw78LglD2RhfkvOO+vG0NDnedkwY6RwAtsekydIyn9URUp6Xkv6z/cU9zuZt6lQdUTZMkiYaccWmpZIGu6+ZJKLq4kBaYv21MElliDACQQjTn7uHyZBdqm+yyfvdhGHVdJ9aSJNJFubPOocOHdv75R4kuhrphtG/TtvEN9p7eFtzZrXv1atXIeVVVlYVLFpsTBriBYRg339TKnG1k2YplNFa8BTv/+P3QkcNuvCRPnznDB8MM+P3+Rx96hLxCXdcTExK+mv01qQRC2Kf33c5bS4of5/1UJTGBPFWzZs2ed/Sgt7bt3P7PP/+QVUPTdBrem+f5k6dOfvv9nHB1mvHHrj9dOoC2ua31syNHCR4PwJhhWdvcgLaIknW2bP1t3GuvxMRYvTosCAQC0ydPcck6A+69jzp5qKq6/OeVmqZFxDqapt3epYs5geOO33dkZGbass6S5cs+/+oLN8cZ0eslDI0QiouNNe+L5y2c/8TTw8g4qIqS0iLFDeswDDN52hSSNltVlM4dO5lZZ+GSxd98O7swkSUAvmBGRUEQDhw+tGvP7hLrByTbXpjgtxZ0v71r99u7llwuBFGyDklH6CZWUnTxU4qUWRHCsmV2zjgcExNToo2HBRhjq+Y8OA58JEaDdDnmOc6yeHk9nnCJLHmO410f3ct7M1WhOa9AlLiKtskWaLqmaRr5jp1TuZrhIIYOPeNommYb7sl9cw4g9Ze4sdWKx2YPha7rdOvqQJhFSGExN6aVlNice1ylrBMfF79s/mIEEXEOWb9x4wdTJ5co+RVF8af58zZu2kSvUF9rj8fzz9GjffoX+vzKinL/gIGb16y3XWL+2LVrwsTXS6m8q1unzrqfVznneQQAYBTWiwgh5Pf7f5w9Jy4YFXD7zh1vTXo79HQGIayaXHXW519Qdvn5158/nvEZGTFd1/837ePrrrkWAIAxvnT5Uq9+fUhJWVGeHvpUdK7QVynrcBzXNKhFBwCcOHnSzTGYZdmL6elp58/TK1SMyTBMQArs3ruHXC+QpCGPDm5xY3PbejKvXCm9d63X670xmIw9arAs26J5C+pkfjH9oi1hRM1itvXev38/LYkxbnz9DTQ+14mTvr/27CZfVIEk3dunb3S0XaWsY4H7OdbBL8QcncnrqGUs85CUpYGmaZR1HAjDxaO1W0JbmtcywzA8Hg8p6TWM6FxwwP8X1nFQVrtc4wEADMu6FHVEvdFxH0vLAQY0yCYJIaTruiWzpDncJM/zZqdEM9nERE4oFA4V23LxPK9pGpmTNE2LOkrEVco6EMITp04ihMhOIfV8qu2mBGPs9XrNcqMrVzIvXb5MCmOMr2/UyBN0E5Fl+czZM7aCIozxiVMnDcMg986cPROFDJphmBOnTkbKdgjjmJgYc8jIOrXqpLRo4fWKGCFRFI8eO+b3+xkAEMI5ubkpLVqIwXAqaWmp+QUFRLeg6/qhI4f5QvMgrGpaSosWJPCKruvnL5xnSFB6jC+mp7do3pzjeACArMiWWNUnT53UNJ1hAMI4NiaWhpgJxVXKOnn5eX369ysoKKBJQ233yMTta9WylfTKjC9mvvXu20TQhxD6+vOvaITRA4cO9ujTy9YkStO0QQ8/cPHSJT7onxvFHtnj8Yx+fmykyilFVTq177ho7nx6ZeyoZ2noJE3Tbm7XOuNKJs9xkiwNum/gptXrackhw55ctXYNMSjLvJLZs2+hAWtACoweMWqzqWSvfn127dnt9XhUTUtp3mLtylW2xCCEHh7y2OmzZwSel1W5e5duP835IRzlVynrAACIbrnEr9/yqiy7SPPmoATDJZ4XeD7qhZ8giscFKDibzVPCBN5quWDpO53wQktyHCfwPM/zqCQrRNIcz/POhIEKkWAFokb08XXMWf/CIRAIOFuHuIRhGGqxPIlemlQ21BwpEAiQjxHCYha7Ho8nEAiQQPaBQLG8dl6vt0xMMhRFgcFpjy2u/Nd1XbOzK3IOQ+n3+4vbthabBnRDDwQCMOS4LgUCFlceRVECUkA3DE1TZccMm+4RJeu0b9f+w0nvudGct7m1dXRNFFWi661a3tSrR0965Yd5P50+c5rneWK2996UDwtLalp8fPwHQcIQxj8tnKdrOstx0DC8ove9tyeR0dcN42J6+sT3JpHzCzQMuq+KGoZhPPXE0FpBB4nMK1lffP0l9SPu2uX2dq3b2DwFIcb47fcm8XZOS4auS5JE1Z+H/j5S1Fldb31r67at24YKxHXDaNkixXxl+NBh/frew7EsRMilbr9ERMk6LW5sHk6eVuYwDKNpkyZPPTGUXtn025YTJ0+QnVBObu70/31Mrgck6a0Jr48ZNpqW7Ni9C43W3r5du58XF0VrH//6a/+bOaPQmYYBPtFtutRwgBDeP2Bg4+tvID/Tzp+fOasw0Lqu621va2Pughl79+/rfEdXewsehvGJIjW6OH7i+KHDh8gdSZZXLf+5fZu2bmi7t+89kXXGBa7ebbIZDnkSGYZxMJzwer1+v18QBI7jLNZPLMvG+P2Ras6dYQ4lYwkr47Aq6bru99uEoQwFx3G0s8SkP1pKywARsE7pdwPllPvITbI727RybnLNAUdXHnMlDvWX2IqZEpcGoP95iJIIWAdCWMrdQJmEtw0FPUNSfzl6i4asCo3A5T6alYXDIITmJmgltpHLzLfC6cWIK4I5x3s4tjAHhCPesUV1MsAcAc5SSXlEH3NryZCent6lR7eI8hvaAWdkZpRSdmKGYRj169WjYiuM8bIVK27t0JYcbSCE0z6cUrNGTYYBGAPiPEXx/LNjhz3xpJuJcPzrr63ftFH0ejmOy8rO7t67J3lKVpTePe/atXVHMFYXqFa1Kn2qXr162zZspoQtXLqYEmaGpqnNb2z++5ZtlJL3pny4ZNnS0PVLUZSed/SY+PobtM4Pp0556dXxxA+rerUaC3/8iY7t4mVL3psymSzHuq7N+Wr29Y3cBpZ3CVeswzCMbuhnzp4tg/Z4vgyXLYyxIAjEb4iAYZjTZ06TDQExRaB5Ei1IqFzZZcZGkuSR/A8hPHuucBwkWdY0rU5te1G9wPNmwjDGlDAzVFWtW6euuZK42NhwK6/f7zfXmZeXd/rMaeI4rOvFFLrkFjFf1DTNHOG7rBCBH1aZxDUuc4SOMnVxIqEOyrwJs/Yxos/A1vcqdBvgYO8RGmST1hmaYZPesoQeLys4cYOmaQ4xnksJRVFsRWQExARYURSWY5UQoRkhDAOsa7rleyIRM1mOBQBAA5bJXlLXiVuCTRfcCzzNhJmhKqpFfFfYHGsTuNM6DrquKApggKFbM/dCCBVF4TgWAKCpGsJuzY/IsPMCX2KcUCfWaZmSAhzjUZQGmqalNA8rGRIEoVOHjrIssyyrqqrFp+KmljcJguDxeAzDqFWzpvlW/fr1u3ftRjNLlkmotubNbiyQJG/IOCiq6pDf0IJrGlxDCTND0zSLRVjjGxp379otVE2rqmqzpk3NV1KaN9d13ePxQAiTkpLMU0vtWrXvCDan63p8bMmO8QAAhmHatm5z7TXXcBynaRphgLCF//MzXgX+n6JC/VmBKFHBOhWIEhWsU4EoUcE6FYgSFaxTgShRwToViBIVrFOBKFHBOhWIEv8HzA+QTFmnmcYAAAAASUVORK5CYII=';
 
-export function TicketScreen({ property, booking, goBack, userName = 'Benedict' }: GuestBaseProps) {
+export function TicketScreen({ property, booking, goBack, userName = 'Benedict', remoteBookingId }: GuestBaseProps) {
   const [downloading, setDownloading] = useState(false);
+  const [remoteTicket, setRemoteTicket] = useState<{ booking: Record<string, unknown>; qrCodeDataUrl: string; qrPayload: string } | null>(null);
+  const [ticketError, setTicketError] = useState('');
+  useEffect(() => {
+    if (!isBackendMode() || !remoteBookingId) return;
+    let current = true;
+    bookinnApi.bookings.ticket(remoteBookingId).then((result) => { if (current) setRemoteTicket(result.ticket); }).catch((error) => { if (current) setTicketError(error instanceof Error ? error.message : 'Ticket could not be loaded.'); });
+    return () => { current = false; };
+  }, [remoteBookingId]);
+  const snapshot = remoteTicket?.booking || {};
+  const reference = String(snapshot.reference || snapshot.booking_reference || `DEMO-${Date.now().toString().slice(-8)}`);
+  const checkIn = String(snapshot.checkIn || booking.checkIn);
+  const checkOut = String(snapshot.checkOut || booking.checkOut);
+  const guestCount = Number(snapshot.guests || booking.guests);
+  const roomName = String(snapshot.roomTypeName || 'Selected accommodation');
+  const qrSource = remoteTicket?.qrCodeDataUrl || TICKET_QR_DATA;
+  const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char));
   const downloadTicket = async () => {
     setDownloading(true);
     try {
-      const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"/><style>body{font-family:Arial,sans-serif;color:#1c2822;padding:28px}h1{font-size:22px} .brand{color:#34c984;font-weight:bold;letter-spacing:2px} .qr{font-size:13px;border:1px dashed #aaa;padding:24px;text-align:center;margin:28px 0} .row{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid #eee} .muted{color:#6b756f;font-size:12px}</style></head><body><div class="brand">BOOKINN</div><h1>${property.name}</h1><div class="muted">${property.area}</div><div class="qr"><img alt="BookInn ticket QR code" src="${TICKET_QR_DATA}" style="width:190px;height:190px;display:block;margin:0 auto 12px"/>BK-2026-000042</div><div class="row"><b>Name</b><span>${userName}</span></div><div class="row"><b>Date</b><span>${new Date().toLocaleDateString()}</span></div><div class="row"><b>Check in</b><span>${booking.checkIn}</span></div><div class="row"><b>Check out</b><span>${booking.checkOut}</span></div><div class="row"><b>Guest</b><span>${booking.guests} guests</span></div><p class="muted">Keep this ticket for your stay. Booking reference: BK-2026-000042</p></body></html>`;
+      const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"/><style>body{font-family:Arial,sans-serif;color:#1c2822;padding:28px}h1{font-size:22px}.brand{color:#34c984;font-weight:bold;letter-spacing:2px}.qr{font-size:13px;border:1px dashed #aaa;padding:24px;text-align:center;margin:28px 0}.row{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid #eee}.muted{color:#6b756f;font-size:12px}</style></head><body><div class="brand">BOOKINN</div><h1>${escapeHtml(property.name)}</h1><div class="muted">${escapeHtml(property.area)}</div><div class="qr"><img alt="BookInn ticket QR code" src="${qrSource}" style="width:190px;height:190px;display:block;margin:0 auto 12px"/>${escapeHtml(reference)}</div><div class="row"><b>Name</b><span>${escapeHtml(userName)}</span></div><div class="row"><b>Room</b><span>${escapeHtml(roomName)}</span></div><div class="row"><b>Date</b><span>${new Date().toLocaleDateString()}</span></div><div class="row"><b>Check in</b><span>${escapeHtml(checkIn)}</span></div><div class="row"><b>Check out</b><span>${escapeHtml(checkOut)}</span></div><div class="row"><b>Guest</b><span>${guestCount} guests</span></div><p class="muted">Keep this ticket for your stay. Booking reference: ${escapeHtml(reference)}</p></body></html>`;
       const file = await Print.printToFileAsync({ html });
       const available = await Sharing.isAvailableAsync();
       if (available) await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', dialogTitle: 'Download BookInn ticket' });
       else await Print.printAsync({ html });
-    } catch (error) {
-      // Print/sharing is unavailable in some web previews; keep the screen usable.
-      Share.share({ message: `BookInn ticket\n${property.name}\nReference: BK-2026-000042\nCheck in: ${booking.checkIn}\nCheck out: ${booking.checkOut}\nGuests: ${booking.guests}` });
+    } catch {
+      await Share.share({ message: `BookInn ticket\n${property.name}\nRoom: ${roomName}\nReference: ${reference}\nCheck in: ${checkIn}\nCheck out: ${checkOut}\nGuests: ${guestCount}` });
     } finally { setDownloading(false); }
   };
   return (
     <ScreenShell>
       <TopBar title="Ticket" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
-      <View style={styles.ticketCenter}><AppText size={20} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{property.name}</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{property.area}</AppText><View style={styles.qrMock}><Image source={require('../../assets/images/bookinn-ticket-qr.png')} style={styles.qrImage} resizeMode="contain" /><View style={styles.qrLogo}><Ionicons name="home" color="#FFFFFF" size={15} /></View></View><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}} >Booking reference · BK-2026-000042</AppText></View>
+      <View style={styles.ticketCenter}><AppText size={20} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{property.name}</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{property.area}</AppText><View style={styles.qrMock}><Image source={{ uri: qrSource }} style={styles.qrImage} resizeMode="contain" /><View style={styles.qrLogo}><Ionicons name="home" color="#FFFFFF" size={15} /></View></View><AppText size={11} color={theme.colors.muted}>Booking reference · {reference}</AppText>{ticketError ? <AppText size={10} color={theme.colors.danger}>{ticketError}</AppText> : null}{!remoteTicket && isBackendMode() && remoteBookingId ? <AppText size={9} color={theme.colors.muted}>Loading secure ticket QR…</AppText> : null}</View>
       <SurfaceCard style={{ marginTop: 18 }}>
-        <View style={styles.costRow}><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Name</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{userName}</AppText></View>
-        <View style={styles.costRow}><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Date</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{new Date().toLocaleDateString()}</AppText></View>
-        <View style={styles.costRow}><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Check in</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{booking.checkIn}</AppText></View>
-        <View style={styles.costRow}><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Check out</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{booking.checkOut}</AppText></View>
-        <View style={styles.costRow}><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Guest</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{booking.guests} guests</AppText></View>
+        <View style={styles.costRow}><AppText size={12} weight="700">Name</AppText><AppText size={11} color={theme.colors.muted}>{userName}</AppText></View>
+        <View style={styles.costRow}><AppText size={12} weight="700">Room</AppText><AppText size={11} color={theme.colors.muted}>{roomName}</AppText></View>
+        <View style={styles.costRow}><AppText size={12} weight="700">Date</AppText><AppText size={11} color={theme.colors.muted}>{new Date().toLocaleDateString()}</AppText></View>
+        <View style={styles.costRow}><AppText size={12} weight="700">Check in</AppText><AppText size={11} color={theme.colors.muted}>{checkIn}</AppText></View>
+        <View style={styles.costRow}><AppText size={12} weight="700">Check out</AppText><AppText size={11} color={theme.colors.muted}>{checkOut}</AppText></View>
+        <View style={styles.costRow}><AppText size={12} weight="700">Guest</AppText><AppText size={11} color={theme.colors.muted}>{guestCount} guests</AppText></View>
       </SurfaceCard>
-      <PrimaryButton title={downloading ? 'Preparing ticket...' : 'Download ticket'} loading={downloading} onPress={downloadTicket} style={{ marginTop: 20, }} />
+      <PrimaryButton title={downloading ? 'Preparing ticket...' : 'Download ticket'} disabled={downloading || (isBackendMode() && !!remoteBookingId && !remoteTicket)} onPress={downloadTicket} style={{ marginTop: 18 }} />
     </ScreenShell>
   );
 }
@@ -579,37 +693,61 @@ export function ReviewScreen({ property, navigate, goBack, canReview = false, on
   const [rating, setRating] = useState(5);
   const [review, setReview] = useState('');
   const [sent, setSent] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const submit = async () => {
+    setError(''); setSaving(true);
+    try { await onReviewSubmitted?.(rating, review.trim()); setSent(true); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Your review could not be submitted.'); }
+    finally { setSaving(false); }
+  };
   if (!canReview && !sent) {
     return <ScreenShell><TopBar title="Rate this property" onBack={goBack} /><View style={styles.emptyState}><View style={styles.bigIcon}><Ionicons name="lock-closed-outline" size={30} color={theme.colors.primaryDark} /></View><AppText size={16} weight="800" center style={{ marginTop: 14 }}>Review not available yet</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 7, maxWidth: 270 }}>You can review this property only after you have booked it and your checkout date has passed. We will notify you when it is time.</AppText><PrimaryButton title="Back to property" secondary onPress={() => navigate('property')} style={{ marginTop: 18, minWidth: 170 }} /></View></ScreenShell>;
   }
   return (
     <ScreenShell>
       <TopBar title="Rate this property" onBack={goBack} />
-      <Image source={propertyImages[property.image]} style={styles.reviewImage} />
+      <Image source={propertyImageSource(property)} style={styles.reviewImage} />
       <AppText size={18} weight="800" center style={{ marginTop: 14 }}>{property.name}</AppText>
       <AppText size={11} color={theme.colors.muted} center>{property.area}</AppText>
       <AppText size={14} weight="700" center style={{ marginTop: 27 }}>Please give your rating and review</AppText>
       <View style={styles.ratingStars}>{[1, 2, 3, 4, 5].map((n) => <Pressable key={n} onPress={() => setRating(n)}><Ionicons name={n <= rating ? 'star' : 'star-outline'} size={34} color={theme.colors.yellow} /></Pressable>)}</View>
       <View style={styles.reviewInput}><TextInput value={review} onChangeText={setReview} placeholder="Short description..." placeholderTextColor={theme.colors.muted} multiline textAlignVertical="top" style={{ fontSize: 13, color: theme.colors.ink, minHeight: 140 }} /></View>
-      {sent ? <AppText size={12} color={theme.colors.primaryDark} center>Thank you! Your demo review has been saved locally.</AppText> : null}
-      <View style={{ flexDirection: 'row', gap: 12, marginTop: 22 }}><PrimaryButton title="Later" secondary onPress={() => navigate('notifications')} style={{ flex: 1 }} /><PrimaryButton title="Rate" disabled={!review.trim()} onPress={() => { setSent(true); onReviewSubmitted?.(); }} style={{ flex: 1 }} /></View>
+      {sent ? <AppText size={12} color={theme.colors.primaryDark} center>Thank you! Your verified review has been submitted.</AppText> : null}
+      {error ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 8 }}>{error}</AppText> : null}
+      <View style={{ flexDirection: 'row', gap: 12, marginTop: 22 }}><PrimaryButton title="Later" secondary onPress={() => navigate('notifications')} style={{ flex: 1 }} /><PrimaryButton title={saving ? 'Submitting...' : 'Rate'} disabled={!review.trim() || saving || sent} onPress={submit} style={{ flex: 1 }} /></View>
     </ScreenShell>
   );
 }
 
 export function ReviewsScreen({ property, goBack }: Pick<GuestBaseProps, 'property' | 'goBack'>) {
-  const reviews = [
-    { name: 'John D.', date: 'March 2026', text: "I've been consistently impressed with the quality of service provided by the host. The space was clean, comfortable and very welcoming.", stars: 5 },
-    { name: 'Ama K.', date: 'February 2026', text: 'A lovely, quiet place with friendly service and easy access to nearby shops. I would happily stay here again.', stars: 5 },
-    { name: 'Michael A.', date: 'January 2026', text: 'The room was comfortable and the location was convenient. Communication with the host was helpful.', stars: 4 },
-  ];
-  return <ScreenShell><TopBar title="Testimonials & Reviews" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/><View style={styles.reviewFilterRow}><Chip label="All" active /><Chip label="5 ★" /><Chip label="4 ★" /><Chip label="3 ★" /><Chip label="2 ★" /></View><View style={styles.costRow}><AppText size={12} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{property.reviews} reviews for {property.name}</AppText><Pressable style={styles.sortButton}><Ionicons name="filter-outline" size={13} /><AppText size={10} style={{fontFamily: 'CeraPro-Medium'}}>Sort</AppText></Pressable></View>{reviews.map((item, index) => <SurfaceCard key={`${item.name}-${index}`} style={{ marginTop: 10, padding: 13 }}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><View style={{ flexDirection: 'row', gap: 3 }}>{[1,2,3,4,5].map((star) => <Ionicons key={star} name={star <= item.stars ? 'star' : 'star-outline'} size={12} color={theme.colors.yellow} />)}</View><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{item.date}</AppText></View><AppText size={11} color={theme.colors.inkSoft} style={{ marginTop: 9, lineHeight: 17, fontFamily: 'CeraPro-Medium' }}>“{item.text}”</AppText><View style={styles.reviewAuthor}><View style={styles.reviewAvatar}><AppText size={10} weight="800" color="#FFFFFF" style={{fontFamily: 'CeraPro-Medium'}}>{item.name.slice(0,1)}</AppText></View><AppText size={11} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.name}</AppText></View></SurfaceCard>)}</ScreenShell>;
+  const [reviews, setReviews] = useState<Array<{ id?: string; guest_name?: string; created_at?: string; body: string; rating: number }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [ratingFilter, setRatingFilter] = useState<number | null>(null);
+  useEffect(() => {
+    let current = true;
+    if (isBackendMode()) {
+      bookinnApi.reviews.property(property.id).then((response: any) => { if (current) setReviews(response.reviews || []); }).catch(() => { if (current) setReviews([]); }).finally(() => { if (current) setLoading(false); });
+    } else {
+      setReviews([
+        { guest_name: 'John D.', created_at: '2026-03-10', body: "I've been consistently impressed with the quality of service provided by the host. The space was clean, comfortable and very welcoming.", rating: 5 },
+        { guest_name: 'Ama K.', created_at: '2026-02-12', body: 'A lovely, quiet place with friendly service and easy access to nearby shops. I would happily stay here again.', rating: 5 },
+        { guest_name: 'Michael A.', created_at: '2026-01-22', body: 'The room was comfortable and the location was convenient. Communication with the host was helpful.', rating: 4 },
+      ]);
+      setLoading(false);
+    }
+    return () => { current = false; };
+  }, [property.id]);
+  const visible = ratingFilter ? reviews.filter((item) => item.rating === ratingFilter) : reviews;
+  return <ScreenShell><TopBar title="Testimonials & Reviews" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/><View style={styles.reviewFilterRow}><Chip label="All" active={ratingFilter === null} onPress={() => setRatingFilter(null)} />{[5,4,3,2,1].map((rating) => <Chip key={rating} label={`${rating} ★`} active={ratingFilter === rating} onPress={() => setRatingFilter(rating)} />)}</View><View style={styles.costRow}><AppText size={12} color={theme.colors.muted}>{reviews.length} reviews for {property.name}</AppText><AppText size={10} color={theme.colors.muted}>{property.rating.toFixed(1)} ★</AppText></View>{loading ? <AppText size={11} color={theme.colors.muted} style={{ marginTop: 14 }}>Loading reviews…</AppText> : visible.map((item, index) => <SurfaceCard key={item.id || `${item.guest_name}-${index}`} style={{ marginTop: 10, padding: 13 }}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><View style={{ flexDirection: 'row', gap: 3 }}>{[1,2,3,4,5].map((star) => <Ionicons key={star} name={star <= item.rating ? 'star' : 'star-outline'} size={12} color={theme.colors.yellow} />)}</View><AppText size={9} color={theme.colors.muted}>{item.created_at ? new Date(item.created_at).toLocaleDateString() : ''}</AppText></View><AppText size={11} color={theme.colors.inkSoft} style={{ marginTop: 9, lineHeight: 17 }}>“{item.body}”</AppText><View style={styles.reviewAuthor}><View style={styles.reviewAvatar}><AppText size={10} weight="800" color="#FFFFFF">{(item.guest_name || 'Guest').slice(0,1)}</AppText></View><AppText size={11} weight="700">{item.guest_name || 'Verified guest'}</AppText></View></SurfaceCard>)}{!loading && !visible.length ? <View style={styles.emptyState}><AppText size={12} color={theme.colors.muted}>No reviews yet for this rating filter.</AppText></View> : null}</ScreenShell>;
 }
 
-export function NotificationsScreen({ goBack, reviewRequests = [], onStartReview }: Pick<GuestBaseProps, 'goBack'> & { reviewRequests?: ReviewRequest[]; onStartReview: (request: ReviewRequest) => void }) {
+export function NotificationsScreen({ goBack, reviewRequests = [], onStartReview, remoteNotifications = [] }: Pick<GuestBaseProps, 'goBack'> & { reviewRequests?: ReviewRequest[]; onStartReview: (request: ReviewRequest) => void; remoteNotifications?: Array<Record<string, unknown>> }) {
+  const items = [...remoteNotifications].sort((a, b) => new Date(String(b.created_at || 0)).getTime() - new Date(String(a.created_at || 0)).getTime());
   return <ScreenShell><TopBar title="Notifications" onBack={goBack} />
-    {reviewRequests.map((request) => <Pressable key={request.id} onPress={() => onStartReview(request)}><SurfaceCard style={{ padding: 13, marginBottom: 10 }}><View style={styles.notificationCardTop}><View style={styles.notificationBellSmall}><Ionicons name="star" size={17} color={theme.colors.primaryDark} /></View><View style={{ flex: 1 }}><AppText size={12} weight="700">How was your stay at {request.property.name}?</AppText><AppText size={10} color={theme.colors.muted}>Your checkout date was {request.checkOut}. Tap to leave a verified review.</AppText></View><View style={styles.unreadMark} /></View><AppText size={10} color={theme.colors.primaryDark} weight="700" style={{ marginTop: 12 }}>Rate this property  ›</AppText></SurfaceCard></Pressable>)}
-    {!reviewRequests.length ? <View style={styles.emptyState}><View style={styles.bigIcon}><Ionicons name="notifications-outline" size={30} color={theme.colors.primaryDark} /></View><AppText size={15} weight="800" style={{ marginTop: 14 }}>You're all caught up</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 6, maxWidth: 260 }}>There are no new notifications. A verified review request will appear here only after a booked stay has passed its checkout date.</AppText></View> : null}
+    {reviewRequests.map((request) => <Pressable key={`review-${request.id}`} onPress={() => onStartReview(request)}><SurfaceCard style={{ padding: 13, marginBottom: 10 }}><View style={styles.notificationCardTop}><View style={styles.notificationBellSmall}><Ionicons name="star" size={17} color={theme.colors.primaryDark} /></View><View style={{ flex: 1 }}><AppText size={12} weight="700">How was your stay at {request.property.name}?</AppText><AppText size={10} color={theme.colors.muted}>Your checkout date was {request.checkOut}. Tap to leave a verified review.</AppText></View><View style={styles.unreadMark} /></View><AppText size={10} color={theme.colors.primaryDark} weight="700" style={{ marginTop: 12 }}>Rate this property  ›</AppText></SurfaceCard></Pressable>)}
+    {items.map((item) => <SurfaceCard key={String(item.id)} style={{ padding: 13, marginBottom: 9, opacity: item.read_at ? 0.75 : 1 }}><View style={styles.notificationCardTop}><View style={styles.notificationBellSmall}><Ionicons name={item.category === 'new_message' ? 'chatbubble-outline' : item.category === 'payment_received' ? 'wallet-outline' : 'notifications-outline'} size={17} color={theme.colors.primaryDark} /></View><View style={{ flex: 1 }}><AppText size={12} weight="700">{String(item.title || 'BookInn notification')}</AppText><AppText size={10} color={theme.colors.muted}>{String(item.body || '')}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5 }}>{item.created_at ? new Date(String(item.created_at)).toLocaleString() : ''}</AppText></View>{!item.read_at ? <View style={styles.unreadMark} /> : null}</View></SurfaceCard>)}
+    {!reviewRequests.length && !items.length ? <View style={styles.emptyState}><View style={styles.bigIcon}><Ionicons name="notifications-outline" size={30} color={theme.colors.primaryDark} /></View><AppText size={15} weight="800" style={{ marginTop: 14 }}>You're all caught up</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 6, maxWidth: 260 }}>There are no new notifications. A verified review request will appear here only after a booked stay has passed its checkout date.</AppText></View> : null}
   </ScreenShell>;
 }
 
@@ -627,25 +765,29 @@ export function BookmarksScreen({ navigate, goBack, onSelectProperty, savedIds, 
   );
 }
 
-export function GuestBookingsScreen({ navigate, goBack,onSelectProperty }: Pick<GuestBaseProps, 'navigate' | 'goBack' | 'onSelectProperty'>) {
+export function GuestBookingsScreen({ navigate, goBack, onSelectProperty, remoteBookings = [] }: Pick<GuestBaseProps, 'navigate' | 'goBack' | 'onSelectProperty' | 'remoteBookings'>) {
   const [tab, setTab] = useState('Upcoming');
+  const localRows = [
+    { id: 'demo-booking', propertyName: 'Zolindia Vine', area: 'Community 26, Tema', status: 'confirmed', checkIn: '2026-03-12', checkOut: '2026-03-16', amount: '₵2,025' },
+  ];
+  const rows = remoteBookings.length ? remoteBookings.map((row) => ({ id: String(row.id), propertyName: String(row.property_name_snapshot || row.property_name || 'BookInn property'), area: String(row.property_address_snapshot || ''), status: String(row.status || ''), checkIn: String(row.check_in || ''), checkOut: String(row.check_out || ''), amount: `₵${Number(row.total_amount || 0).toLocaleString()}` })) : localRows;
+  const filtered = rows.filter((row) => tab === 'Upcoming' ? ['pending_payment','confirmed','checked_in','pending'].includes(row.status) : tab === 'Completed' ? ['completed','refunded'].includes(row.status) : ['cancelled','expired'].includes(row.status));
   return (
     <ScreenShell bottom>
       <TopBar title="My bookings" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium' }} right={<Pressable onPress={() => navigate('help')}><Ionicons name="help-circle-outline" size={21} /></Pressable>} />
       <View style={styles.roleRow}>{['Upcoming', 'Completed', 'Cancelled'].map((t) => <Chip key={t} label={t} active={tab === t} onPress={() => setTab(t)} />)}</View>
-      {tab === 'Upcoming' ? (
-        <SurfaceCard style={{ marginTop: 12 }}>
-          <Image source={propertyImages[0]} style={styles.bookingCardImage} />
-          <View style={styles.bookingCardRow}><View style={{ flex: 1 }}><AppText size={15} weight="700">Zolindia Vine</AppText><AppText size={11} color={theme.colors.muted}>Community 26, Tema</AppText></View><View style={styles.statusPill}><AppText size={10} color={theme.colors.primaryDark} weight="700">Confirmed</AppText></View></View>
-          <Divider />
-          <View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Check in</AppText><AppText size={11} weight="600">Mar 12, 2026</AppText></View>
-          <View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Check out</AppText><AppText size={11} weight="600">Mar 16, 2026</AppText></View>
-          <View style={{ flexDirection: 'row', gap: 9, marginTop: 14 }}>
-            <PrimaryButton title="View ticket" onPress={() => navigate('ticket')} style={{ flex: 1 }} />
-            <PrimaryButton title="Property" secondary onPress={() => { onSelectProperty(properties[0]); navigate('property'); }} style={{ flex: 1 }} />
-          </View>
-        </SurfaceCard>
-      ) : <View style={styles.emptyState}><Ionicons name="calendar-outline" size={38} color={theme.colors.muted} /><AppText size={14} weight="700" style={{ marginTop: 12 }}>No {tab.toLowerCase()} bookings</AppText></View>}
+      {filtered.map((row) => <SurfaceCard key={row.id} style={{ marginTop: 12, padding: 12 }}>
+        <View style={styles.bookingCardRow}><View style={{ flex: 1 }}><AppText size={15} weight="700">{row.propertyName}</AppText><AppText size={11} color={theme.colors.muted}>{row.area}</AppText></View><View style={styles.statusPill}><AppText size={10} color={theme.colors.primaryDark} weight="700">{row.status.replaceAll('_',' ')}</AppText></View></View>
+        <Divider />
+        <View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Check in</AppText><AppText size={11} weight="600">{row.checkIn ? new Date(row.checkIn).toLocaleDateString() : '—'}</AppText></View>
+        <View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Check out</AppText><AppText size={11} weight="600">{row.checkOut ? new Date(row.checkOut).toLocaleDateString() : '—'}</AppText></View>
+        <View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Booking total</AppText><AppText size={12} weight="800" color={theme.colors.primaryDark}>{row.amount}</AppText></View>
+        <View style={{ flexDirection: 'row', gap: 9, marginTop: 14 }}>
+          {['confirmed','checked_in','completed'].includes(row.status) ? <PrimaryButton title="View ticket" onPress={() => navigate('ticket')} style={{ flex: 1 }} /> : null}
+          {tab === 'Upcoming' ? <PrimaryButton title="Property" secondary onPress={() => { const match = properties.find((item) => item.name === row.propertyName); if (match) onSelectProperty(match); navigate('property'); }} style={{ flex: 1 }} /> : null}
+        </View>
+      </SurfaceCard>)}
+      {!filtered.length ? <View style={styles.emptyState}><Ionicons name="calendar-outline" size={38} color={theme.colors.muted} /><AppText size={14} weight="700" style={{ marginTop: 12 }}>No {tab.toLowerCase()} bookings</AppText></View> : null}
       <PageFooterSpace />
     </ScreenShell>
   );
@@ -705,17 +847,23 @@ export function GalleryScreen({ property, goBack }: Pick<GuestBaseProps, 'proper
 }
 
 export function LocationScreen({ property, goBack }: Pick<GuestBaseProps, 'property' | 'goBack'>) {
+  const hasCoordinates = Number.isFinite(property.latitude) && Number.isFinite(property.longitude);
   return (
     <ScreenShell scroll={false} contentStyle={{ paddingBottom: 16 }}>
       <TopBar title="Location" onBack={goBack} />
-      <View style={[styles.mapPlaceholder, { flex: 1, minHeight: 420 }]}>
-        <View style={styles.mapRoadA} /><View style={styles.mapRoadB} /><View style={styles.mapRoadC} />
-        <View style={[styles.mapPin, { top: '43%', left: '48%' }]}><Ionicons name="location" size={29} color={theme.colors.primaryDark} /><AppText size={10} weight="700">{property.name}</AppText></View>
+      <View style={[styles.mapPlaceholder, { flex: 1, minHeight: 420, overflow: 'hidden' }]}>
+        <OpenStreetMapView
+          style={StyleSheet.absoluteFill}
+          center={{ latitude: hasCoordinates ? Number(property.latitude) : 5.6037, longitude: hasCoordinates ? Number(property.longitude) : -0.1870 }}
+          markers={hasCoordinates ? [{ id: property.id, latitude: Number(property.latitude), longitude: Number(property.longitude), title: property.name, description: property.location }] : []}
+          zoom={15}
+        />
+        {!hasCoordinates ? <View style={styles.mapProviderCaption}><AppText size={10} color="#6F8280">Exact property pin will appear when the host adds a verified map location.</AppText></View> : null}
       </View>
       <SurfaceCard style={{ marginTop: 14 }}>
         <AppText size={14} weight="700">{property.name}</AppText>
         <AppText size={11} color={theme.colors.muted} style={{ marginTop: 3 }}>{property.location}</AppText>
-        <AppText size={10} color={theme.colors.muted} style={{ marginTop: 9 }}>Illustrative map preview. Connect Google Maps or Mapbox for live map tiles, directions and exact property pins.</AppText>
+        <AppText size={10} color={theme.colors.muted} style={{ marginTop: 9 }}>{hasCoordinates ? 'Property coordinates supplied by the host. Map data © OpenStreetMap contributors.' : 'The map is live, but this listing does not yet have exact coordinates. Map data © OpenStreetMap contributors.'}</AppText>
       </SurfaceCard>
     </ScreenShell>
   );

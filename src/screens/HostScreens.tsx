@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { theme } from '../theme';
 import { properties } from '../data';
 import type { HostApplication, HostApplicationStatus, Property, RoomPricePeriod, RoomType, ScreenName, UserRole } from '../types';
+import { bookinnApi, isBackendMode } from '../services/api';
 import {
   AppText,
   Chip,
@@ -41,7 +42,10 @@ export type HostProps = {
   userEmail?: string;
   onSetRole?: (role: UserRole) => void;
   availableProperties?: Property[];
-  onCreateListing?: (property: Property) => void;
+  hostAvailableProperties?: Property[];
+  remoteBookings?: Array<Record<string, unknown>>;
+  remoteNotifications?: Array<Record<string, unknown>>;
+  onCreateListing?: (property: Property) => void | Promise<void>;
   hostApplications?: HostApplication[];
   onResolveHostApplication?: (id: string, status: HostApplicationStatus) => void;
 };
@@ -49,6 +53,23 @@ export type HostProps = {
 export function HostDashboardScreen({ navigate, currentRole, userName, hostApplications, availableProperties }: HostProps) {
   const isAdmin = currentRole === 'admin';
   const [period, setPeriod] = useState('Monthly');
+  const [hostOverview, setHostOverview] = useState<any>(null);
+  useEffect(() => { if (!isAdmin && isBackendMode()) void bookinnApi.host.overview(period === 'Weekly' ? 'week' : 'month').then((result: any) => setHostOverview(result.overview)).catch((error) => console.warn('[BookInn] Host overview unavailable:', error.message)); }, [isAdmin, period]);
+  const timeline = hostOverview?.timeline || [];
+  const timelineMax = Math.max(1, ...timeline.map((item: any) => Number(item.gross_revenue || 0)));
+  const chartBars = timeline.length ? timeline.map((item: any) => Math.max(7, Math.round(Number(item.gross_revenue || 0) / timelineMax * 100))) : isBackendMode() ? [0, 0, 0, 0, 0, 0] : [38, 56, 43, 72, 54, 85, 68, 96, 77, 89, 72, 100];
+  const activityItems = hostOverview
+    ? (hostOverview.recentBookings || []).slice(0, 4).map((row: any) => ({
+        title: row.status === 'confirmed' ? 'Booking confirmed' : row.status === 'cancelled' ? 'Booking cancelled' : row.status === 'completed' ? 'Stay completed' : 'New booking',
+        detail: `${row.guest_name} · ${new Date(row.created_at).toLocaleString()}`,
+        status: String(row.status).replaceAll('_', ' '),
+        tint: row.status === 'cancelled' ? '#FDEBEC' : theme.colors.primaryPale,
+        property: row.property_name,
+      }))
+    : (isBackendMode() ? [] : [
+        { title: 'Aoidana Listing', detail: '12:33pm', status: 'New Listing', tint: theme.colors.primaryPale, property: 'Zolindia Vine' },
+        { title: 'Payment Received', detail: '11:20am', status: 'Booking', tint: '#FFF2D2', property: 'Zolindia Vine' },
+      ]);
   const [menuOpen, setMenuOpen] = useState(false);
   const { width } = useWindowDimensions();
   const drawerWidth = Math.min(width * 0.70, 285);
@@ -73,21 +94,19 @@ export function HostDashboardScreen({ navigate, currentRole, userName, hostAppli
       </View>
       <View style={styles.welcomeLine}><View><AppText size={24} color={theme.colors.ink} style={{ fontFamily: 'CeraPro-Medium' }}>Welcome {userName}!</AppText></View><View style={styles.hostAvatar}><AppText size={13} weight="800" color="#FFFFFF">{userName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</AppText></View></View>
       <View style={styles.statsGrid}>
-        <StatCard label="Units" value="10" icon="home-city-outline" change="Total units available" />
-        <StatCard label="Booking" value="3" icon="calendar-check-outline" change="This month" />
+        <StatCard label="Units" value={hostOverview ? String(hostOverview.properties?.units_available || 0) : "10"} icon="home-city-outline" change={hostOverview ? `${hostOverview.properties?.published || 0} published listings` : "Total units available"} />
+        <StatCard label="Booking" value={hostOverview ? String(hostOverview.bookings?.total || 0) : "3"} icon="calendar-check-outline" change={hostOverview ? `${hostOverview.bookings?.upcoming || 0} upcoming` : "This month"} />
       </View>
       <SurfaceCard style={{ marginTop: 14 }}>
         <View style={styles.chartHeading}><View><AppText size={15} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Revenue Overview</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Your earnings at a glance</AppText></View><Pressable style={styles.monthSelect} onPress={() => setPeriod(period === 'Monthly' ? 'Weekly' : 'Monthly')}><Ionicons name="calendar-outline" size={13} color={theme.colors.muted} /><AppText size={10} weight="600" style={{fontFamily: 'CeraPro-Medium'}}>{period}</AppText><Ionicons name="chevron-down" size={13} /></Pressable></View>
-        <View style={styles.revenueRow}><AppText size={24} weight="800" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>₵120,400</AppText><View style={styles.growthPill}><AppText size={9} weight="700" color={theme.colors.primaryDark}>+20%</AppText></View><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>from last month</AppText></View>
-        <View style={styles.chartArea}>{[38, 56, 43, 72, 54, 85, 68, 96, 77, 89, 72, 100].map((height, index) => <View key={index} style={styles.barGroup}><View style={[styles.bar, { height: `${height}%` }]} /><View style={[styles.barPale, { height: `${height * 0.62}%` }]} /></View>)}</View>
+        <View style={styles.revenueRow}><AppText size={24} weight="800" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>₵{Number(hostOverview?.revenue?.net_revenue ?? (isBackendMode() ? 0 : 120400)).toLocaleString()}</AppText><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>host earnings after platform fees</AppText></View>
+        <View style={styles.chartArea}>{chartBars.map((height: number, index: number) => <View key={`${period}-${index}`} style={styles.barGroup}><View style={[styles.bar, { height: `${height}%` }]} /><View style={[styles.barPale, { height: `${height * 0.62}%` }]} /></View>)}</View>
         <View style={styles.chartLegend}><View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: '#35413B' }]} /><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Expenses</AppText></View><View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: theme.colors.primary }]} /><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Income</AppText></View></View>
       </SurfaceCard>
       <SectionHeading title="Activities" action="View all" onAction={() => navigate('hostInsights')} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
       <View style={styles.activitiesFilter}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Recent property and booking events</AppText><Chip label="May" active /></View>
-      {[
-        { title: 'Aoidana Listing', detail: '12:33pm', status: 'New Listing', tint: theme.colors.primaryPale, property: 'Zolindia Vine' },
-        { title: 'Payment Received', detail: '11:20am', status: 'Booking', tint: '#FFF2D2', property: 'Zolindia Vine' },
-      ].map((item) => <SurfaceCard key={item.title} style={{ marginBottom: 10, padding: 12 }}><View style={styles.activityTitle}><View style={{ flex: 1 }}><AppText size={11} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.title}</AppText><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{item.detail}</AppText></View><View style={[styles.activityBadge, { backgroundColor: item.tint }]}><AppText size={9} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.status}</AppText></View><AppText size={9} color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>Edit</AppText></View><View style={[styles.activityProperty, { backgroundColor: item.tint }]}><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Property</AppText><AppText size={10} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.property}</AppText></View></SurfaceCard>)}
+      {activityItems.map((item: any, index: number) => <SurfaceCard key={`${item.title}-${index}`} style={{ marginBottom: 10, padding: 12 }}><View style={styles.activityTitle}><View style={{ flex: 1 }}><AppText size={11} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.title}</AppText><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}} numberOfLines={1}>{item.detail}</AppText></View><View style={[styles.activityBadge, { backgroundColor: item.tint }]}><AppText size={9} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.status}</AppText></View></View><View style={[styles.activityProperty, { backgroundColor: item.tint }]}><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Property</AppText><AppText size={10} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.property}</AppText></View></SurfaceCard>)}
+      {hostOverview && !activityItems.length ? <AppText size={10} color={theme.colors.muted}>No recent bookings or activity yet.</AppText> : null}
       <PrimaryButton title="New Listing" icon={<Ionicons name="add" size={19} color="#FFFFFF" />} onPress={() => navigate('createListing')} style={{ marginTop: 8 }} />
       <PageFooterSpace />
       <Modal visible={menuOpen} transparent animationType="none" onRequestClose={() => setMenuOpen(false)}>
@@ -113,20 +132,28 @@ export function HostDashboardScreen({ navigate, currentRole, userName, hostAppli
 }
 
 export function AdminPlatformDashboardScreen({ navigate, userName, hostApplications = [], availableProperties = properties }: { navigate: (screen: ScreenName) => void; userName: string; hostApplications?: HostApplication[]; availableProperties?: Property[] }) {
+  const [platformOverview, setPlatformOverview] = useState<any>(null);
+  useEffect(() => { if (isBackendMode()) void bookinnApi.admin.overview().then((result: any) => setPlatformOverview(result.overview)).catch((error) => console.warn('[BookInn] Platform overview unavailable:', error.message)); }, []);
+  const metrics = platformOverview;
+  const monthlyRows = metrics?.monthly || [];
+  const latestMonth = monthlyRows[monthlyRows.length - 1];
+  const monthlyRevenue = monthlyRows.map((item: any) => Number(item.platform_revenue || 0));
+  const maxMonthlyRevenue = Math.max(1, ...monthlyRevenue);
+  const platformBars = monthlyRows.length ? monthlyRevenue.map((value: number) => Math.max(5, Math.round(value / maxMonthlyRevenue * 100))) : isBackendMode() ? Array(12).fill(0) : [32, 46, 41, 63, 55, 74, 68, 85, 76, 92, 88, 100];
   return (
     <ScreenShell bottom>
       <View style={styles.dashHeader}><View style={{ flex: 1 }}><AppText size={17} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>Platform dashboard</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>BookInn administration</AppText></View><View style={styles.hostAvatar}><AppText size={13} weight="800" color="#FFFFFF" style={{fontFamily: 'CeraPro-Medium'}}>{userName.slice(0, 1).toUpperCase()}</AppText></View></View>
       <View style={styles.welcomeLine}><View><AppText size={12} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Welcome back,</AppText><AppText size={20} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>BookInn Admin</AppText></View><View style={styles.applicationCount}><AppText size={10} color={theme.colors.primaryDark} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>Platform-wide</AppText></View></View>
       <View style={styles.statsGrid}>
-        <StatCard label="Registered users" value="1,240" icon="account-group-outline" change="Across the platform" />
-        <StatCard label="Approved hosts" value={String(85 + hostApplications.filter((item) => item.status === 'Approved').length)} icon="account-check-outline" change="Operating businesses" />
-        <StatCard label="Total bookings" value="386" icon="calendar-check-outline" change="All properties" />
-        <StatCard label="Active properties" value={String(availableProperties.filter((item) => item.status !== 'Draft').length)} icon="home-city-outline" change="Across all hosts" />
+        <StatCard label="Registered users" value={String(metrics?.users?.total ?? (isBackendMode() ? 0 : "1,240"))} icon="account-group-outline" change="Across the platform" />
+        <StatCard label="Approved hosts" value={String(metrics?.users?.approved_hosts ?? (isBackendMode() ? 0 : 85 + hostApplications.filter((item) => item.status === 'Approved').length))} icon="account-check-outline" change="Operating businesses" />
+        <StatCard label="Total bookings" value={String(metrics?.bookings?.total ?? (isBackendMode() ? 0 : "386"))} icon="calendar-check-outline" change="All properties" />
+        <StatCard label="Active properties" value={String(metrics?.properties?.published ?? (isBackendMode() ? 0 : availableProperties.filter((item) => item.status !== 'Draft').length))} icon="home-city-outline" change="Across all hosts" />
       </View>
       <SurfaceCard style={{ marginTop: 14, padding: 13 }}>
         <View style={styles.chartHeading}><View><AppText size={14} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Platform revenue</AppText><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Total BookInn service revenue</AppText></View><View style={styles.statusPill}><AppText size={9} color={theme.colors.primaryDark} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>This month</AppText></View></View>
-        <View style={styles.revenueRow}><AppText size={24} weight="800" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>₵84,200</AppText><View style={styles.growthPill}><AppText size={9} weight="700" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>+8%</AppText></View><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>month on month</AppText></View>
-        <View style={styles.chartArea}>{[32, 46, 41, 63, 55, 74, 68, 85, 76, 92, 88, 100].map((height, index) => <View key={index} style={styles.barGroup}><View style={[styles.bar, { height: `${height}%`, width: '78%' }]} /></View>)}</View>
+        <View style={styles.revenueRow}><AppText size={24} weight="800" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>₵{Number(latestMonth?.platform_revenue ?? metrics?.revenue?.platform_fees ?? (isBackendMode() ? 0 : 84200)).toLocaleString()}</AppText><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>current month platform fees</AppText></View>
+        <View style={styles.chartArea}>{platformBars.map((height: number, index: number) => <View key={`platform-${index}`} style={styles.barGroup}><View style={[styles.bar, { height: `${height}%`, width: '78%' }]} /></View>)}</View>
       </SurfaceCard>
       <SectionHeading title="Administration" titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
       <View style={styles.adminActions}>
@@ -142,9 +169,9 @@ export function AdminPlatformDashboardScreen({ navigate, userName, hostApplicati
   );
 }
 
-export function HostListingsScreen({ navigate, goBack, availableProperties, currentUserId }: HostProps) {
+export function HostListingsScreen({ navigate, goBack, availableProperties, hostAvailableProperties, currentUserId }: HostProps) {
   const [filter, setFilter] = useState('All');
-  const source = (availableProperties ?? properties).filter((property) => !currentUserId || property.hostId === currentUserId);
+  const source = (hostAvailableProperties ?? availableProperties ?? properties).filter((property) => !currentUserId || property.hostId === currentUserId);
   const listings = source.map((property, index) => ({
     ...property,
     status: property.status ?? (index === 2 ? 'Draft' : 'Published'),
@@ -186,6 +213,9 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
   const [kind, setKind] = useState('Apartment');
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
+  const [mapSuggestions, setMapSuggestions] = useState<any[]>([]);
+  const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [searchingMap, setSearchingMap] = useState(false);
   const [baths, setBaths] = useState('1');
   const [mapAddress, setMapAddress] = useState('');
   const [area, setArea] = useState('');
@@ -195,7 +225,28 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
   const [roomDraft, setRoomDraft] = useState<RoomDraft>(emptyRoomDraft);
   const [created, setCreated] = useState(false);
+  const [saving, setSaving] = useState(false);
   const amenityOptions = ['High speed internet', 'Air conditioning', 'Security', 'Kitchen', 'Power backup'];
+  const searchMapLocations = async () => {
+    if (location.trim().length < 3) { Alert.alert('Enter a location', 'Enter at least three characters before searching.'); return; }
+    if (!isBackendMode()) { Alert.alert('Connect the backend', 'OpenStreetMap location search is available when BookInn is connected to the backend. You can still enter the address manually.'); return; }
+    setSearchingMap(true);
+    try {
+      const result = await bookinnApi.integrations.mapSearch(location.trim());
+      setMapSuggestions(result.results || []);
+      if (!(result.results || []).length) Alert.alert('No location found', 'Try a nearby town, community, landmark or street name.');
+    } catch (error) {
+      Alert.alert('Location search unavailable', error instanceof Error ? error.message : 'Please try again later.');
+    } finally { setSearchingMap(false); }
+  };
+  const chooseMapSuggestion = (suggestion: any) => {
+    setLocation(suggestion.displayName || location);
+    setMapAddress(suggestion.displayAddress || suggestion.displayName || '');
+    if (Number.isFinite(Number(suggestion.latitude)) && Number.isFinite(Number(suggestion.longitude))) {
+      setCoordinates({ latitude: Number(suggestion.latitude), longitude: Number(suggestion.longitude) });
+    }
+    setMapSuggestions([]);
+  };
   const toggleAmenity = (value: string) => setAmenities((old) => old.includes(value) ? old.filter((v) => v !== value) : [...old, value]);
   const toggleRoomAmenity = (value: string) => setRoomDraft((old) => ({ ...old, amenities: old.amenities.includes(value) ? old.amenities.filter((v) => v !== value) : [...old.amenities, value] }));
   const choosePhotos = async (target: 'property' | 'room') => {
@@ -226,7 +277,7 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
     setRoomTypes((old) => [...old, newRoom]);
     setRoomDraft(emptyRoomDraft());
   };
-  const submitListing = () => {
+  const submitListing = async () => {
     if (!name.trim() || !location.trim()) { Alert.alert('Property details required', 'Enter the property name and location before creating the listing.'); return; }
     if (!roomTypes.length) { Alert.alert('Add a room or unit type', 'Add at least one room type with its own price and available quantity before creating the property.'); return; }
     const nextProperty: Property = {
@@ -235,10 +286,16 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
       rooms: roomTypes.reduce((sum, room) => sum + room.availableUnits, 0), baths: Number(baths) || 0,
       sqft: Number(area) || 0, kind, image: 0, description: description.trim(), amenities,
       photos: imageUris, roomTypes, hostId: currentUserId ?? 'demo-host-001', status: 'Published',
+      latitude: coordinates?.latitude ?? null, longitude: coordinates?.longitude ?? null, googlePlaceId: null,
     };
-    onCreateListing?.(nextProperty);
-    setCreated(true);
-    Alert.alert('Listing created', `${nextProperty.name} has been added with ${roomTypes.length} room type${roomTypes.length === 1 ? '' : 's'}.`, [{ text: 'View listings', onPress: () => navigate('hostListings') }]);
+    setSaving(true);
+    try {
+      await onCreateListing?.(nextProperty);
+      setCreated(true);
+      Alert.alert('Listing created', `${nextProperty.name} has been added with ${roomTypes.length} room type${roomTypes.length === 1 ? '' : 's'}.`, [{ text: 'View listings', onPress: () => navigate('hostListings') }]);
+    } catch (error) {
+      Alert.alert('Unable to create listing', error instanceof Error ? error.message : 'Please check the information and try again.');
+    } finally { setSaving(false); }
   };
   return (
     <ScreenShell>
@@ -247,8 +304,15 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
       <View style={styles.filterRow}>{['Apartment', 'Guest house', 'Hostel', 'Hotel'].map((k) => <Chip key={k} label={k} active={kind === k} onPress={() => setKind(k)} />)}</View>
       <SectionHeading title="Basic information" style={{ marginTop: 13 }} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
       <InputField label="Property name" icon="home-outline" value={name} onChangeText={setName} placeholder="Property name" style={{fontFamily: 'CeraPro-Medium'}}/>
-      <InputField label="Property location" icon="location-outline" value={location} onChangeText={setLocation} placeholder="Community, city" style={{fontFamily: 'CeraPro-Medium'}}/>
-      <InputField label="Google Maps address" icon="map-outline" value={mapAddress} onChangeText={setMapAddress} placeholder="Paste map address or location link" style={{fontFamily: 'CeraPro-Medium'}}/>
+      <InputField label="Property location" icon="location-outline" value={location} onChangeText={(value) => { setLocation(value); setCoordinates(null); setMapSuggestions([]); }} placeholder="Community, town or landmark" style={{fontFamily: 'CeraPro-Medium'}}/>
+      <Pressable onPress={() => void searchMapLocations()} disabled={searchingMap} style={{ flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', paddingVertical: 8, paddingHorizontal: 11, borderRadius: 9, backgroundColor: theme.colors.primaryPale, marginTop: -5, marginBottom: 10 }}>
+        <Ionicons name={searchingMap ? 'hourglass-outline' : 'map-outline'} size={15} color={theme.colors.primaryDark}/>
+        <AppText size={10} weight="700" color={theme.colors.primaryDark}>{searchingMap ? 'Searching OpenStreetMap…' : 'Find this location on map'}</AppText>
+      </Pressable>
+      {mapSuggestions.length ? <SurfaceCard style={{ padding: 5, marginTop: -5, marginBottom: 10 }}>{mapSuggestions.slice(0, 6).map((suggestion, index) => <Pressable key={suggestion.placeId || index} onPress={() => chooseMapSuggestion(suggestion)} style={{ paddingHorizontal: 10, paddingVertical: 10, borderBottomWidth: index === mapSuggestions.length - 1 ? 0 : 1, borderBottomColor: theme.colors.border, flexDirection: 'row', alignItems: 'center', gap: 8 }}><Ionicons name="location-outline" size={16} color={theme.colors.primaryDark}/><View style={{ flex: 1 }}><AppText size={11} weight="700">{suggestion.displayName || 'Location'}</AppText><AppText size={9} color={theme.colors.muted}>{suggestion.displayAddress || ''}</AppText></View></Pressable>)}</SurfaceCard> : null}
+      <InputField label="Full address / nearest landmark" icon="map-outline" value={mapAddress} onChangeText={setMapAddress} placeholder="Selected address or type it manually" style={{fontFamily: 'CeraPro-Medium'}}/>
+      <AppText size={9} color={theme.colors.muted} style={{ marginTop: -5, marginBottom: 8 }}>Map search powered by OpenStreetMap contributors.</AppText>
+      {coordinates ? <AppText size={9} color={theme.colors.primaryDark} style={{ marginTop: -6, marginBottom: 9 }}> <Ionicons name="checkmark-circle" size={10}/> Exact map pin attached to listing</AppText> : null}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <InputField label="Property area (sqft)" value={area} onChangeText={setArea} placeholder="0" keyboardType="numeric" containerStyle={{ flex: 1 }} style={{fontFamily: 'CeraPro-Medium'}}/>
         <InputField label="Bathrooms (general)" value={baths} onChangeText={setBaths} placeholder="0" keyboardType="numeric" containerStyle={{ flex: 1 }} style={{fontFamily: 'CeraPro-Medium'}}/>
@@ -296,10 +360,14 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
   );
 }
 
-export function MessagesScreen({ navigate, goBack, currentRole }: HostProps) {
+export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }: HostProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [sent, setSent] = useState<string[]>([]);
+  const [conversations, setConversations] = useState<any[]>([]);
+  const [messages, setMessages] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState('');
   const hasBottomTabs = currentRole === 'host' || currentRole === 'admin';
   const contacts = [
     { id: 'louise-booking', name: 'Louise Vuitton', msg: 'How much do you charge per night?', time: '12:21pm', initial: 'L', tint: '#FFD56C' },
@@ -309,26 +377,71 @@ export function MessagesScreen({ navigate, goBack, currentRole }: HostProps) {
     { id: 'john-doe', name: 'John Doe', msg: 'I would like to change my check-in date.', time: 'Yesterday', initial: 'J', tint: '#D9B9A1' },
     { id: 'martha-o', name: 'Martha O.', msg: 'Thank you. I will send the details shortly.', time: 'Yesterday', initial: 'M', tint: '#E6B5CD' },
   ];
+  const loadConversations = async () => {
+    if (!isBackendMode()) return;
+    setLoading(true); setRemoteError('');
+    try { const result = await bookinnApi.messages.conversations() as any; setConversations(result.conversations || []); }
+    catch (error) { setRemoteError(error instanceof Error ? error.message : 'Messages could not be loaded.'); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { void loadConversations(); }, []);
+  useEffect(() => {
+    if (!selected || !isBackendMode()) return;
+    let active = true;
+    setLoading(true);
+    void bookinnApi.messages.list(selected).then((result: any) => { if (active) setMessages(result.messages || []); })
+      .catch((error) => { if (active) setRemoteError(error instanceof Error ? error.message : 'Conversation could not be loaded.'); })
+      .finally(() => { if (active) setLoading(false); });
+    void bookinnApi.messages.markRead(selected).catch(() => {});
+    return () => { active = false; };
+  }, [selected]);
+  const sendMessage = async () => {
+    const body = message.trim(); if (!body) return;
+    if (isBackendMode() && selected) {
+      setLoading(true);
+      try {
+        const result = await bookinnApi.messages.send(selected, body) as any;
+        setMessages((old) => [...old, result.message]); setMessage('');
+        void loadConversations();
+      } catch (error) { Alert.alert('Message not sent', error instanceof Error ? error.message : 'Please retry.'); }
+      finally { setLoading(false); }
+    } else { setSent((old) => [...old, body]); setMessage(''); }
+  };
   if (selected) {
+    const conversation = conversations.find((item) => item.id === selected);
+    const remoteName = conversation?.participants?.[0]?.name || conversation?.subject || 'Conversation';
     const user = contacts.find((c) => c.id === selected) ?? contacts[0];
     return (
       <ScreenShell scroll={false} contentStyle={{ paddingBottom: hasBottomTabs ? 78 : 8 }}>
-        <TopBar title={user.name} titleStyle={{ fontFamily: 'CeraPro-Medium'}} onBack={() => setSelected(null)} right={<Ionicons name="ellipsis-vertical" size={19} color={theme.colors.ink} />} />
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 12, gap: 12 }}><View style={styles.chatBubble}><AppText size={12} color={theme.colors.inkSoft} style={{fontFamily: 'CeraPro-Medium'}}>{user.msg}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5, fontFamily: 'CeraPro-Medium' }}>{user.time}</AppText></View><View style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12} color={theme.colors.ink} style={{fontFamily: 'CeraPro-Medium'}}>Hello {user.name.split(' ')[0]}, thanks for reaching out. How can I assist?</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5, fontFamily: 'CeraPro-Medium'}}>12:25pm · Sent</AppText></View>{sent.map((s, i) => <View key={i} style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12} style={{fontFamily: 'CeraPro-Medium'}}>{s}</AppText></View>)}</ScrollView>
-        <View style={styles.chatComposer}><TextInput value={message} onChangeText={setMessage} placeholder="Write a message..." style={{ flex: 1, fontSize: 13, color: theme.colors.ink }} /><Pressable onPress={() => { if (message.trim()) { setSent((old) => [...old, message.trim()]); setMessage(''); } }} style={styles.sendIcon}><Ionicons name="send" size={17} color="#FFFFFF" /></Pressable></View>
+        <TopBar title={isBackendMode() ? remoteName : user.name} titleStyle={{ fontFamily: 'CeraPro-Medium'}} onBack={() => setSelected(null)} right={<Ionicons name="ellipsis-vertical" size={19} color={theme.colors.ink} />} />
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 12, gap: 12 }}>
+          {isBackendMode() ? messages.map((item) => {
+            const mine = item.sender_id === currentUserId;
+            return <View key={item.id} style={[styles.chatBubble, mine && styles.chatBubbleMine]}><AppText size={12} color={theme.colors.inkSoft} style={{fontFamily: 'CeraPro-Medium'}}>{item.body}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5 }}>{item.created_at ? new Date(item.created_at).toLocaleString() : ''}</AppText></View>;
+          }) : <><View style={styles.chatBubble}><AppText size={12} color={theme.colors.inkSoft} style={{fontFamily: 'CeraPro-Medium'}}>{user.msg}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5, fontFamily: 'CeraPro-Medium' }}>{user.time}</AppText></View><View style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12} color={theme.colors.ink} style={{fontFamily: 'CeraPro-Medium'}}>Hello {user.name.split(' ')[0]}, thanks for reaching out. How can I assist?</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5, fontFamily: 'CeraPro-Medium'}}>12:25pm · Sent</AppText></View>{sent.map((item, index) => <View key={index} style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12} style={{fontFamily: 'CeraPro-Medium'}}>{item}</AppText></View>)}</>}
+          {loading ? <AppText size={10} color={theme.colors.muted}>Loading…</AppText> : null}
+          {remoteError ? <AppText size={10} color={theme.colors.danger}>{remoteError}</AppText> : null}
+        </ScrollView>
+        <View style={styles.chatComposer}><TextInput value={message} onChangeText={setMessage} placeholder="Write a message..." style={{ flex: 1, fontSize: 13, color: theme.colors.ink }} /><Pressable onPress={() => void sendMessage()} style={styles.sendIcon}><Ionicons name="send" size={17} color="#FFFFFF" /></Pressable></View>
       </ScreenShell>
     );
   }
+  const remoteContacts = conversations.map((item) => ({ id: item.id, name: item.participants?.[0]?.name || item.subject || 'BookInn guest', msg: item.last_message?.body || 'Start a conversation', time: item.last_message?.createdAt ? new Date(item.last_message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '', initial: (item.participants?.[0]?.name || 'B').slice(0, 1), tint: '#FFD56C' }));
+  const displayContacts = isBackendMode() ? remoteContacts : contacts;
   return (
     <ScreenShell bottom={hasBottomTabs}>
       <TopBar title="Messages" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}} right={<Ionicons name="search-outline" size={21} />} />
       <View style={styles.messageCardList}>
-        {contacts.map((c, index) => <Pressable key={c.id} style={styles.messageCard} onPress={() => setSelected(c.id)}>
+        {displayContacts.map((c: any) => <Pressable key={c.id} style={styles.messageCard} onPress={() => setSelected(c.id)}>
           <View style={[styles.contactAvatar, { backgroundColor: c.tint }]}><AppText size={15} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{c.initial}</AppText><View style={styles.onlineDot} /></View>
           <View style={{ flex: 1, minWidth: 0 }}><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{c.name}</AppText><AppText size={10} color={theme.colors.muted} numberOfLines={1} style={{fontFamily: 'CeraPro-Medium'}}>{c.msg}</AppText></View>
           <AppText size={8} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{c.time}</AppText>
+          {Number((conversations.find((item) => item.id === c.id) || {}).unread_count || 0) > 0 ? <View style={styles.unreadMark} /> : null}
         </Pressable>)}
       </View>
+      {loading ? <AppText size={10} color={theme.colors.muted} style={{ marginTop: 10 }}>Loading messages…</AppText> : null}
+      {remoteError ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 10 }}>{remoteError}</AppText> : null}
+      {!displayContacts.length && !loading ? <SurfaceCard style={{ padding: 16, marginTop: 12 }}><AppText size={12} color={theme.colors.muted}>No conversations yet. Guest enquiries sent from your listings will appear here.</AppText></SurfaceCard> : null}
     </ScreenShell>
   );
 }
@@ -340,6 +453,7 @@ export function AdminUsersScreen({ goBack }: HostProps) {
     { name: 'Ama Mensah', email: 'ama@example.com', role: 'Guest', active: true },
     { name: 'BookInn Support', email: 'support@bookinn.demo', role: 'Admin', active: true },
   ]);
+  useEffect(() => { if (!isBackendMode()) return; void bookinnApi.admin.users().then((result: any) => setUsers((result.users || []).map((user: any) => ({ name: user.full_name, email: user.email, role: user.role[0].toUpperCase() + user.role.slice(1), active: user.account_state === 'active', id: user.id })))).catch((error) => console.warn('[BookInn] Admin users unavailable:', error.message)); }, []);
   return (
     <ScreenShell bottom>
       <TopBar title="Users & roles" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}} />
@@ -347,7 +461,7 @@ export function AdminUsersScreen({ goBack }: HostProps) {
       {users.map((user, index) => <SurfaceCard key={user.email} style={{ marginBottom: 10, padding: 12 }}>
         <View style={styles.adminUserRow}><View style={styles.userCircle}><AppText size={13} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{user.name.slice(0, 1)}</AppText></View><View style={{ flex: 1 }}><AppText size={13} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{user.name}</AppText><AppText size={10} color={theme.colors.muted}>{user.email}</AppText></View><View style={[styles.roleBadge, { backgroundColor: user.role === 'Admin' ? '#FFF2D2' : user.role === 'Host' ? '#EEF2FF' : theme.colors.primaryPale }]}><AppText size={9} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{user.role}</AppText></View></View>
         <Divider />
-        <View style={styles.adminUserFoot}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Account access</AppText><Pressable onPress={() => setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u))} style={[styles.fakeSwitch, user.active && styles.fakeSwitchOn]}><View style={[styles.fakeSwitchKnob, user.active && styles.fakeSwitchKnobOn]} /></Pressable><AppText size={10} weight="700" color={user.active ? theme.colors.primaryDark : theme.colors.danger} style={{fontFamily: 'CeraPro-Medium'}}>{user.active ? 'Active' : 'Suspended'}</AppText></View>
+        <View style={styles.adminUserFoot}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Account access</AppText><Pressable onPress={() => { const nextState = user.active ? 'suspended' : 'active'; if (isBackendMode() && (user as any).id) void bookinnApi.admin.setUserState((user as any).id, nextState).then(() => setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u))).catch((error) => Alert.alert('Unable to update account', error.message)); else setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u)); }} style={[styles.fakeSwitch, user.active && styles.fakeSwitchOn]}><View style={[styles.fakeSwitchKnob, user.active && styles.fakeSwitchKnobOn]} /></Pressable><AppText size={10} weight="700" color={user.active ? theme.colors.primaryDark : theme.colors.danger} style={{fontFamily: 'CeraPro-Medium'}}>{user.active ? 'Active' : 'Suspended'}</AppText></View>
       </SurfaceCard>)}
       <AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Production role changes and account suspension must be verified and enforced by the backend.</AppText>
       <PageFooterSpace />
@@ -358,9 +472,14 @@ export function AdminUsersScreen({ goBack }: HostProps) {
 export function AdminApprovalsScreen({ goBack, hostApplications = [], onResolveHostApplication }: HostProps) {
   const pending = hostApplications.filter((application) => application.status === 'Pending');
   const resolved = hostApplications.filter((application) => application.status !== 'Pending');
-  const resolve = (id: string, status: HostApplicationStatus) => {
-    onResolveHostApplication?.(id, status);
-    Alert.alert(status === 'Approved' ? 'Host application approved' : 'Application rejected', status === 'Approved' ? 'This applicant can now be granted host access when they sign in.' : 'The applicant has been marked as rejected.');
+  const [processingId, setProcessingId] = useState<string | null>(null);
+  const resolve = async (id: string, status: HostApplicationStatus) => {
+    setProcessingId(id);
+    try {
+      await onResolveHostApplication?.(id, status);
+      Alert.alert(status === 'Approved' ? 'Host application approved' : 'Application rejected', status === 'Approved' ? 'The applicant has been approved. If they did not already have an account, an activation email will be sent.' : 'The applicant has been marked as rejected.');
+    } catch (error) { Alert.alert('Unable to update application', error instanceof Error ? error.message : 'Please try again.'); }
+    finally { setProcessingId(null); }
   };
   return (
     <ScreenShell bottom>
@@ -370,7 +489,7 @@ export function AdminApprovalsScreen({ goBack, hostApplications = [], onResolveH
         <View style={styles.adminUserRow}><View style={styles.userCircle}><AppText size={13} weight="800">{application.applicantName.slice(0, 1)}</AppText></View><View style={{ flex: 1 }}><AppText size={13} weight="700">{application.applicantName}</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{application.email}</AppText></View><View style={[styles.statusPill, { backgroundColor: '#FFF2D2' }]}><AppText size={9} weight="700" color="#A97815" style={{fontFamily: 'CeraPro-Medium'}}>Pending</AppText></View></View>
         <Divider />
         <View style={styles.applicationDetails}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Business / property name</AppText><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{application.businessName}</AppText><AppText size={10} color={theme.colors.muted} style={{ marginTop: 7, fontFamily: 'CeraPro-Medium' }}>Property categories</AppText><AppText size={11} style={{fontFamily: 'CeraPro-Medium'}}>{application.propertyTypes.join(' · ')}</AppText><AppText size={10} color={theme.colors.muted} style={{ marginTop: 7, fontFamily: 'CeraPro-Medium' }}>Phone · Submitted</AppText><AppText size={10} style={{fontFamily: 'CeraPro-Medium'}}>{application.phone} · {application.submittedAt}</AppText></View>
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 13 }}><PrimaryButton title="Reject" outline onPress={() => resolve(application.id, 'Rejected')} style={{ flex: 1, minHeight: 40 }} /><PrimaryButton title="Approve host" onPress={() => resolve(application.id, 'Approved')} style={{ flex: 1, minHeight: 40 }} /></View>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 13 }}><PrimaryButton title="Reject" outline onPress={() => void resolve(application.id, 'Rejected')} style={{ flex: 1, minHeight: 40 }} /><PrimaryButton title="Approve host" onPress={() => void resolve(application.id, 'Approved')} style={{ flex: 1, minHeight: 40 }} /></View>
       </SurfaceCard>) : <SurfaceCard style={{ padding: 16, marginBottom: 12 }}><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>No pending host applications</AppText><AppText size={10} color={theme.colors.muted} style={{ marginTop: 4, fontFamily: 'CeraPro-Medium' }}>New website host applications will appear here for review.</AppText></SurfaceCard>}
       <SectionHeading title="Recently reviewed" titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
       {resolved.map((application) => <SurfaceCard key={application.id} style={{ padding: 11, marginBottom: 8 }}><View style={styles.listingLine}><View style={{ flex: 1 }}><AppText size={11} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{application.applicantName}</AppText><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{application.businessName} · {application.submittedAt}</AppText></View><View style={[styles.statusPill, { backgroundColor: application.status === 'Approved' ? theme.colors.primaryPale : '#FDEBEC' }]}><AppText size={9} weight="700" color={application.status === 'Approved' ? theme.colors.primaryDark : theme.colors.danger} style={{fontFamily: 'CeraPro-Medium'}}>{application.status}</AppText></View></View></SurfaceCard>)}
@@ -380,11 +499,14 @@ export function AdminApprovalsScreen({ goBack, hostApplications = [], onResolveH
 }
 
 export function AdminBookingsScreen({ goBack }: HostProps) {
-  const rows = [
+  const [remoteRows, setRemoteRows] = useState<any[] | null>(null);
+  useEffect(() => { if (isBackendMode()) void bookinnApi.admin.bookings().then((result: any) => setRemoteRows(result.bookings || [])).catch((error) => console.warn('[BookInn] Admin bookings unavailable:', error.message)); }, []);
+  const demoRows = [
     { code: 'BK-2026-000042', property: 'Zolindia Vine', guest: 'Benedict A.', status: 'Confirmed', amount: '₵2,025' },
     { code: 'BK-2026-000041', property: 'Sena Hotel', guest: 'Louise Vuitton', status: 'Pending', amount: '₵1,525' },
     { code: 'BK-2026-000040', property: 'Palm Court Suites', guest: 'John Doe', status: 'Completed', amount: '₵2,065' },
   ];
+  const rows = remoteRows ? remoteRows.map((item) => ({ code: item.booking_reference, property: item.property_name, guest: item.guest_name, status: item.status, amount: `₵${Number(item.total_amount).toLocaleString()}` })) : demoRows;
   return (
     <ScreenShell bottom>
       <TopBar title="All bookings" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
@@ -402,24 +524,32 @@ export function AdminBookingsScreen({ goBack }: HostProps) {
   );
 }
 
-export function HostInsightsScreen({ goBack, availableProperties, currentUserId }: HostProps) {
-  const hostListings = (availableProperties ?? properties).filter((property) => !currentUserId || property.hostId === currentUserId);
+export function HostInsightsScreen({ goBack, availableProperties, hostAvailableProperties, currentUserId }: HostProps) {
+  const hostListings = (hostAvailableProperties ?? availableProperties ?? properties).filter((property) => !currentUserId || property.hostId === currentUserId);
   const [listingId, setListingId] = useState(hostListings[0]?.id ?? '');
   const [period, setPeriod] = useState('Monthly');
+  const [liveAnalytics, setLiveAnalytics] = useState<any>(null);
+  useEffect(() => { if (!isBackendMode() || !listingId) return; void bookinnApi.host.analytics({ propertyId: listingId, period: period === 'Weekly' ? 'week' : 'month' }).then(setLiveAnalytics).catch((error) => console.warn('[BookInn] Listing analytics unavailable:', error.message)); }, [listingId, period]);
   const selectedListing = hostListings.find((p) => p.id === listingId) ?? hostListings[0];
   if (!selectedListing) return <ScreenShell bottom><TopBar title="Insights" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}}/><View style={styles.emptyAnalytics}><Ionicons name="analytics-outline" size={35} color={theme.colors.muted} /><AppText size={15} weight="800" style={{ marginTop: 12 }}>No listing analytics yet</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 5 }}>Create your first property listing to start seeing bookings, occupancy and revenue insights.</AppText></View></ScreenShell>;
-  const bookingRows = [
+  const demoRows = [
     { id: 'BK-2026-000042', propertyId: 'BK-001', guest: 'Benedict A.', booked: 'Mar 10, 2026', checkIn: 'Mar 12, 2026', checkOut: 'Mar 16, 2026', status: 'Completed', amount: 2025 },
     { id: 'BK-2026-000039', propertyId: 'BK-001', guest: 'Louise Vuitton', booked: 'Mar 03, 2026', checkIn: 'Mar 20, 2026', checkOut: 'Mar 23, 2026', status: 'Confirmed', amount: 1525 },
     { id: 'BK-2026-000031', propertyId: 'BK-001', guest: 'Ama Mensah', booked: 'Feb 15, 2026', checkIn: 'Feb 18, 2026', checkOut: 'Feb 20, 2026', status: 'Completed', amount: 1025 },
     { id: 'BK-2026-000028', propertyId: 'BK-002', guest: 'John Doe', booked: 'Feb 05, 2026', checkIn: 'Feb 08, 2026', checkOut: 'Feb 10, 2026', status: 'Completed', amount: 1025 },
     { id: 'BK-2026-000025', propertyId: 'BK-003', guest: 'Martha O.', booked: 'Jan 25, 2026', checkIn: 'Feb 02, 2026', checkOut: 'Feb 05, 2026', status: 'Cancelled', amount: 2065 },
   ].filter((row) => row.propertyId === listingId);
-  const revenue = bookingRows.filter((row) => row.status !== 'Cancelled').reduce((total, row) => total + row.amount, 0);
-  const confirmed = bookingRows.filter((row) => row.status === 'Confirmed').length;
+  const bookingRows: Array<{ id: string; guest: string; booked: string; checkIn: string; checkOut: string; status: string; amount: number }> = liveAnalytics ? (liveAnalytics.bookings || []).map((row: any) => ({ id: row.booking_reference, guest: row.guest_name, booked: new Date(row.booked_at).toLocaleDateString(), checkIn: new Date(row.check_in).toLocaleDateString(), checkOut: new Date(row.check_out).toLocaleDateString(), status: String(row.status).replaceAll('_', ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase()), amount: Number(row.total_amount) })) : demoRows;
+  const liveProperty = liveAnalytics?.properties?.[0];
+  const revenue = liveProperty ? Number(liveProperty.gross_revenue || 0) : bookingRows.filter((row) => row.status !== 'Cancelled').reduce((total, row) => total + row.amount, 0);
+  const confirmed = bookingRows.filter((row) => row.status === 'Confirmed' || row.status === 'Checked In').length;
   const completed = bookingRows.filter((row) => row.status === 'Completed').length;
   const cancelled = bookingRows.filter((row) => row.status === 'Cancelled').length;
-  const bars = period === 'Monthly' ? [34, 58, 42, 76, 92, 68] : [42, 35, 64, 80, 72, 96];
+  const liveTimeline = liveAnalytics?.timeline || [];
+  const timelineValues = liveTimeline.map((item: any) => Number(item.gross_revenue || 0));
+  const timelineMax = Math.max(1, ...timelineValues);
+  const bars = liveTimeline.length ? timelineValues.map((value: number) => Math.max(6, Math.round(value / timelineMax * 100))) : period === 'Monthly' ? [34, 58, 42, 76, 92, 68] : [42, 35, 64, 80, 72, 96];
+  const timelineLabels = liveTimeline.length ? liveTimeline.map((item: any) => item.label) : (period === 'Monthly' ? ['Jan','Feb','Mar','Apr','May','Jun'] : ['Week 1','2','3','4','5','6']);
   return (
     <ScreenShell bottom>
       <TopBar title="Insights" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}} />
@@ -433,13 +563,13 @@ export function HostInsightsScreen({ goBack, availableProperties, currentUserId 
         <StatCard label="Revenue" value={`₵${revenue.toLocaleString()}`} icon="cash-multiple" change={`${period} to date`} />
         <StatCard label="Bookings" value={String(bookingRows.length)} icon="calendar-check-outline" change="All statuses" />
         <StatCard label="Completed stays" value={String(completed)} icon="check-circle-outline" change="Checked out" />
-        <StatCard label="Occupancy" value={`${bookingRows.length ? Math.round((completed + confirmed) / bookingRows.length * 100) : 0}%`} icon="chart-donut" change="Based on sample bookings" />
+        <StatCard label="Occupancy" value={`${bookingRows.length ? Math.round((completed + confirmed) / bookingRows.length * 100) : 0}%`} icon="chart-donut" change={isBackendMode() ? 'Based on confirmed/completed stays' : 'Based on sample bookings'} />
       </View>
       <SurfaceCard style={{ marginTop: 14 }}>
         <View style={styles.chartHeading}><View><AppText size={14} weight="700" style={{ fontFamily: 'CeraPro-Medium'}}>Revenue Overview</AppText><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{selectedListing.name}</AppText></View><Pressable style={styles.monthSelect} onPress={() => setPeriod(period === 'Monthly' ? 'Weekly' : 'Monthly')}><Ionicons name="calendar-outline" size={12} color={theme.colors.muted} /><AppText size={9} weight="600" style={{fontFamily: 'CeraPro-Medium'}}>{period}</AppText><Ionicons name="chevron-down" size={12} /></Pressable></View>
         <AppText size={22} weight="800" color={theme.colors.primaryDark} style={{ marginTop: 11, fontFamily: 'CeraPro-Medium' }}>₵{revenue.toLocaleString()}</AppText>
-        <View style={styles.chartArea}>{bars.map((height, index) => <View key={`${listingId}-${index}`} style={styles.barGroup}><View style={[styles.bar, { height: `${height}%`, width: '78%' }]} /></View>)}</View>
-        <View style={styles.chartLegend}><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{period === 'Monthly' ? 'Jan · Feb · Mar · Apr · May · Jun' : 'Week 1 · 2 · 3 · 4 · 5 · 6'}</AppText></View>
+        <View style={styles.chartArea}>{bars.map((height: number, index: number) => <View key={`${listingId}-${index}`} style={styles.barGroup}><View style={[styles.bar, { height: `${height}%`, width: '78%' }]} /></View>)}</View>
+        <View style={styles.chartLegend}><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{timelineLabels.join(' · ')}</AppText></View>
       </SurfaceCard>
       <SectionHeading title="Booking status" titleStyle={{ fontFamily: 'CeraPro-Medium'}}/>
       <SurfaceCard><View style={styles.costRow}><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Confirmed</AppText><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{confirmed}</AppText></View><View style={styles.costRow}><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Completed</AppText><AppText size={12} weight="700">{completed}</AppText></View><View style={styles.costRow}><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Cancelled</AppText><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{cancelled}</AppText></View></SurfaceCard>
@@ -449,8 +579,8 @@ export function HostInsightsScreen({ goBack, availableProperties, currentUserId 
         <AppText size={12} weight="700" style={{ marginTop: 7, fontFamily: 'CeraPro-Medium' }}>{row.guest}</AppText>
         <View style={styles.bookingDetailGrid}><View style={{ flex: 1 }}><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Booked on</AppText><AppText size={10} weight="600" style={{fontFamily: 'CeraPro-Medium'}}>{row.booked}</AppText></View><View style={{ flex: 1 }}><AppText size={9} color={theme.colors.muted}>Check-in</AppText><AppText size={10} weight="600">{row.checkIn}</AppText></View><View style={{ flex: 1 }}><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Check-out</AppText><AppText size={10} weight="600" style={{fontFamily: 'CeraPro-Medium'}}>{row.checkOut}</AppText></View></View>
         <Divider /><View style={styles.costRow}><AppText size={10} color={theme.colors.muted}>Booking amount</AppText><AppText size={13} weight="800" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>₵{row.amount.toLocaleString()}</AppText></View>
-      </SurfaceCard>) : <SurfaceCard style={{ padding: 16 }}><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>No bookings are recorded for this listing in the demo data yet.</AppText></SurfaceCard>}
-      <AppText size={9} color={theme.colors.muted} style={{ marginTop: 6, fontFamily: 'CeraPro-Medium' }}>Sample analytics for interface testing. Live figures will be loaded from the host booking API.</AppText>
+      </SurfaceCard>) : <SurfaceCard style={{ padding: 16 }}><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{isBackendMode() ? 'No bookings are recorded for this listing in the selected period.' : 'No bookings are recorded for this listing in the demo data yet.'}</AppText></SurfaceCard>}
+      <AppText size={9} color={theme.colors.muted} style={{ marginTop: 6, fontFamily: 'CeraPro-Medium' }}>{isBackendMode() ? 'Live analytics loaded from your BookInn booking records.' : 'Sample analytics for interface testing. Switch to backend mode to load live booking records.'}</AppText>
       <PageFooterSpace />
     </ScreenShell>
   );
@@ -464,15 +594,77 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [momoNetwork, setMomoNetwork] = useState('MTN MoMo');
   const [momoName, setMomoName] = useState(name);
   const [momoNumber, setMomoNumber] = useState('');
-  const [savedMomo, setSavedMomo] = useState<{ network: string; name: string; number: string } | null>(null);
+  const [savedMomo, setSavedMomo] = useState<{ network: string; name: string; last4?: string } | null>(null);
   const [savedProfile, setSavedProfile] = useState(false);
-  const requestCode = () => { setEmailCodeStep('code'); setEmailCode(''); setPasswordError(''); Alert.alert('Verification email requested', `In this local demo, use code 246810. In production, BookInn will email a one-time code to ${userEmail}.`); };
-  const verifyCode = () => { if (emailCode.trim() === '246810') { setEmailCodeStep('password'); setPasswordError(''); } else setPasswordError('The verification code is incorrect.'); };
-  const savePassword = () => { if (newPassword.length < 8) return setPasswordError('Use at least 8 characters for your new password.'); if (newPassword !== confirmPassword) return setPasswordError('The passwords do not match.'); setEmailCodeStep('idle'); setNewPassword(''); setConfirmPassword(''); setEmailCode(''); setPasswordError(''); Alert.alert('Password updated', 'The demo password-change flow is complete. Connect the auth API to change the live password.'); };
-  const saveMomo = () => { if (!momoName.trim() || momoNumber.replace(/\D/g, '').length < 9) { Alert.alert('Check account details', 'Enter the Mobile Money account name and a valid phone number.'); return; } setSavedMomo({ network: momoNetwork, name: momoName.trim(), number: momoNumber.trim() }); Alert.alert('Payout preference saved', 'Your Mobile Money payout details have been saved locally for this demo.'); };
+  const [payoutBalance, setPayoutBalance] = useState<number | null>(null);
+  const [payoutAccounts, setPayoutAccounts] = useState<any[]>([]);
+  useEffect(() => {
+    if (!isBackendMode()) return;
+    void Promise.all([bookinnApi.host.payoutBalance(), bookinnApi.host.payoutAccounts()]).then(([balance, accounts]: any[]) => {
+      setPayoutBalance(Number(balance.availableBalance || 0));
+      setPayoutAccounts(accounts.accounts || []);
+      const primary = (accounts.accounts || []).find((item: any) => item.is_primary) || (accounts.accounts || [])[0];
+      if (primary) setSavedMomo({ network: primary.network_code, name: primary.account_name, last4: primary.account_number_last4 });
+    }).catch((error) => console.warn('[BookInn] Host payout preferences unavailable:', error.message));
+  }, []);
+  const saveProfile = async () => {
+    setBusy(true);
+    try {
+      if (isBackendMode()) await bookinnApi.auth.updateProfile({ name: name.trim(), phone: phone.trim() || null });
+      setSavedProfile(true);
+      Alert.alert('Profile saved', isBackendMode() ? 'Your profile has been updated.' : 'Your demo profile has been updated locally.');
+    } catch (error) { Alert.alert('Unable to save profile', error instanceof Error ? error.message : 'Please try again.'); }
+    finally { setBusy(false); }
+  };
+  const requestCode = async () => {
+    setPasswordError(''); setBusy(true);
+    try {
+      let message = `A verification code has been sent to ${userEmail}.`;
+      if (isBackendMode()) {
+        const result = await bookinnApi.auth.requestPasswordChange();
+        if (result.developmentCode) message += ` Development code: ${result.developmentCode}`;
+      } else message += ' Demo verification code: 246810.';
+      setEmailCodeStep('code'); setEmailCode('');
+      Alert.alert('Verification email requested', message);
+    } catch (error) { setPasswordError(error instanceof Error ? error.message : 'Could not send the verification code.'); }
+    finally { setBusy(false); }
+  };
+  const verifyCode = () => {
+    if (!isBackendMode() && emailCode.trim() === '246810') { setEmailCodeStep('password'); setPasswordError(''); }
+    else if (!isBackendMode()) setPasswordError('The verification code is incorrect.');
+    else if (/^\d{6}$/.test(emailCode.trim())) { setEmailCodeStep('password'); setPasswordError(''); }
+    else setPasswordError('Enter the 6-digit code sent to your email.');
+  };
+  const savePassword = async () => {
+    if (newPassword.length < 8) return setPasswordError('Use at least 8 characters for your new password.');
+    if (newPassword !== confirmPassword) return setPasswordError('The passwords do not match.');
+    setBusy(true);
+    try {
+      if (isBackendMode()) await bookinnApi.auth.confirmPasswordChange(emailCode.trim(), newPassword);
+      setEmailCodeStep('idle'); setNewPassword(''); setConfirmPassword(''); setEmailCode(''); setPasswordError('');
+      Alert.alert('Password updated', isBackendMode() ? 'Your password has changed. Please sign in again.' : 'The demo password-change flow is complete.');
+    } catch (error) { setPasswordError(error instanceof Error ? error.message : 'The password could not be changed.'); }
+    finally { setBusy(false); }
+  };
+  const saveMomo = async () => {
+    if (!momoName.trim() || momoNumber.replace(/\D/g, '').length < 9) { Alert.alert('Check account details', 'Enter the Mobile Money account name and a valid phone number.'); return; }
+    setBusy(true);
+    try {
+      if (isBackendMode()) {
+        const network = momoNetwork === 'MTN MoMo' ? 'mtn' : momoNetwork === 'AT Money' ? 'atl' : 'vod';
+        const result = await bookinnApi.host.addMomoAccount({ accountName: momoName.trim(), phone: momoNumber.trim(), network, isPrimary: true });
+        setSavedMomo({ network: momoNetwork, name: momoName.trim(), last4: result.account.account_number_last4 });
+        const refreshed = await bookinnApi.host.payoutAccounts(); setPayoutAccounts(refreshed.accounts || []);
+      } else setSavedMomo({ network: momoNetwork, name: momoName.trim(), last4: momoNumber.replace(/\D/g, '').slice(-4) });
+      Alert.alert('Payout preference saved', isBackendMode() ? 'Your Mobile Money account has been securely registered with the payout provider.' : 'Your Mobile Money payout details have been saved locally for this demo.');
+      setMomoNumber('');
+    } catch (error) { Alert.alert('Unable to save payout account', error instanceof Error ? error.message : 'Please try again.'); }
+    finally { setBusy(false); }
+  };
   return (
     <ScreenShell bottom>
       <TopBar title="Profile" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
@@ -482,25 +674,26 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
         <InputField label="Full name" style={{ fontFamily: 'CeraPro-Medium'}} icon="person-outline" value={name} onChangeText={(value) => { setName(value); setMomoName(value); }} placeholder="Full name" />
         <InputField label="Email address" style={{ fontFamily: 'CeraPro-Medium'}} icon="mail-outline" value={userEmail} editable={false} />
         <InputField label="Phone number" style={{ fontFamily: 'CeraPro-Medium'}} icon="call-outline" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
-        <PrimaryButton title={savedProfile ? 'Changes saved' : 'Save profile'} onPress={() => setSavedProfile(true)} style={{ marginTop: 4 }} />
+        <PrimaryButton title={savedProfile ? 'Changes saved' : 'Save profile'} loading={busy} onPress={() => void saveProfile()} style={{ marginTop: 4 }} />
       </SurfaceCard>
       <SectionHeading title="Change password" titleStyle={{ fontFamily: 'CeraPro-Medium'}}/>
       <SurfaceCard style={{ padding: 12 }}>
-        {emailCodeStep === 'idle' ? <><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>We will send a one-time verification code to your registered email address before allowing a password change.</AppText><PrimaryButton title="Send email verification code" secondary onPress={requestCode} style={{ marginTop: 12 }} /></> : null}
+        {emailCodeStep === 'idle' ? <><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>We will send a one-time verification code to your registered email address before allowing a password change.</AppText><PrimaryButton title="Send email verification code" secondary loading={busy} onPress={() => void requestCode()} style={{ marginTop: 12 }} /></> : null}
         {emailCodeStep === 'code' ? <><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Enter the 6-digit code sent to {userEmail}.</AppText><InputField label="Email verification code" style={{ fontFamily: 'CeraPro-Medium'}} icon="key-outline" value={emailCode} onChangeText={setEmailCode} placeholder="6-digit code" keyboardType="number-pad" maxLength={6} /><PrimaryButton title="Verify code" onPress={verifyCode} /></> : null}
-        {emailCodeStep === 'password' ? <><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Code verified. Choose your new password.</AppText><InputField label="New password" style={{ fontFamily: 'CeraPro-Medium'}} icon="lock-closed-outline" value={newPassword} onChangeText={setNewPassword} secureTextEntry placeholder="At least 8 characters" /><InputField label="Confirm new password" style={{ fontFamily: 'CeraPro-Medium'}} icon="lock-closed-outline" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry placeholder="Confirm new password" /><PrimaryButton title="Update password" onPress={savePassword} /></> : null}
+        {emailCodeStep === 'password' ? <><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Code verified. Choose your new password.</AppText><InputField label="New password" style={{ fontFamily: 'CeraPro-Medium'}} icon="lock-closed-outline" value={newPassword} onChangeText={setNewPassword} secureTextEntry placeholder="At least 8 characters" /><InputField label="Confirm new password" style={{ fontFamily: 'CeraPro-Medium'}} icon="lock-closed-outline" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry placeholder="Confirm new password" /><PrimaryButton title="Update password" loading={busy} onPress={() => void savePassword()} /></> : null}
         {passwordError ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 8, fontFamily: 'CeraPro-Medium' }}>{passwordError}</AppText> : null}
-        <AppText size={9} color={theme.colors.muted} style={{ marginTop: 9, fontFamily: 'CeraPro-Medium' }}>Demo verification code: 246810. Live email delivery requires the authentication service.</AppText>
+        <AppText size={9} color={theme.colors.muted} style={{ marginTop: 9, fontFamily: 'CeraPro-Medium' }}>{isBackendMode() ? 'A verification code is required to change your password.' : 'Demo verification code: 246810.'}</AppText>
       </SurfaceCard>
       <SectionHeading title="Payout preferences" titleStyle={{fontFamily: 'CeraPro-Medium'}} />
       <SurfaceCard style={{ padding: 12 }}>
+        {payoutBalance !== null ? <AppText size={13} weight="800" color={theme.colors.primaryDark} style={{ marginBottom: 9 }}>Available payout balance: ₵{payoutBalance.toLocaleString()}</AppText> : null}
         <AppText size={11} color={theme.colors.muted} style={{ fontFamily: 'CeraPro-Medium'}}>Add a Mobile Money account to receive booking payouts.</AppText>
         <AppText size={11} weight="700" style={{ marginTop: 13, marginBottom: 8, fontFamily: 'CeraPro-Medium' }}>Mobile Money network</AppText>
         <View style={styles.momoNetworks}>{['MTN MoMo', 'Telecel Cash', 'AT Money'].map((network) => <Chip key={network} label={network} active={momoNetwork === network} onPress={() => setMomoNetwork(network)} />)}</View>
         <InputField label="Account name" style={{ fontFamily: 'CeraPro-Medium'}} icon="person-outline" value={momoName} onChangeText={setMomoName} placeholder="Name registered to the wallet" autoCapitalize="words" />
         <InputField label="Mobile Money number" style={{ fontFamily: 'CeraPro-Medium'}} icon="phone-portrait-outline" value={momoNumber} onChangeText={setMomoNumber} placeholder="024 XXX XXXX" keyboardType="phone-pad" />
-        <PrimaryButton title="Save MoMo account" onPress={saveMomo} style={{ marginTop: 4 }} />
-        {savedMomo ? <View style={styles.savedPayout}><Ionicons name="checkmark-circle" size={18} color={theme.colors.primaryDark} /><View style={{ flex: 1 }}><AppText size={11} weight="700">Primary payout account</AppText><AppText size={10} color={theme.colors.muted}>{savedMomo.network} · {savedMomo.name} · {savedMomo.number}</AppText></View><Ionicons name="checkmark-done" size={17} color={theme.colors.primaryDark} /></View> : null}
+        <PrimaryButton title="Save MoMo account" loading={busy} onPress={() => void saveMomo()} style={{ marginTop: 4 }} />
+        {savedMomo ? <View style={styles.savedPayout}><Ionicons name="checkmark-circle" size={18} color={theme.colors.primaryDark} /><View style={{ flex: 1 }}><AppText size={11} weight="700">Primary payout account</AppText><AppText size={10} color={theme.colors.muted}>{savedMomo.network} · {savedMomo.name}{savedMomo.last4 ? ` · ending ${savedMomo.last4}` : ''}</AppText></View><Ionicons name="checkmark-done" size={17} color={theme.colors.primaryDark} /></View> : null}
       </SurfaceCard>
       <SectionHeading title="Preferences" titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
       <SurfaceCard style={{ paddingHorizontal: 12 }}>{['Booking notifications', 'New message alerts', 'Payout updates'].map((label) => <View key={label} style={styles.profilePreference}><AppText size={11} weight="600" style={{ flex: 1 }}>{label}</AppText><Ionicons name="toggle" size={27} color={theme.colors.primary} /></View>)}</SurfaceCard>
@@ -516,6 +709,7 @@ export function HostSettingsScreen(props: HostProps) {
 
 const styles = StyleSheet.create({
   notificationBadge: { position: 'absolute', right: 4, top: 4, minWidth: 16, height: 16, paddingHorizontal: 3, borderRadius: 9, backgroundColor: theme.colors.primary, alignItems: 'center', justifyContent: 'center' },
+  unreadMark: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.primary, marginLeft: 3 },
   drawerModalRoot: { flex: 1, flexDirection: 'row' },
   drawerScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.30)' },
   drawerPanel: { height: '100%', backgroundColor: '#FFFFFF', paddingTop: 28, paddingBottom: 28, paddingHorizontal: 0, justifyContent: 'space-between', elevation: 22, shadowColor: '#000000', shadowOpacity: 0.2, shadowRadius: 18 },

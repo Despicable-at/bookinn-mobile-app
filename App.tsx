@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View, StatusBar } from 'react-native';
+import { Pressable, StyleSheet, View, StatusBar, Linking } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from './src/theme';
 import { initialHostApplications, properties } from './src/data';
 import type { BookingDetails, HostApplicationStatus, Property, ScreenName, SearchFilters, UserRole } from './src/types';
-import { signInDemo } from './src/services/auth';
+import { backendModeEnabled, registerRemote, restoreRemoteSession, signInDemo, signInRemote, verifyEmailRemote } from './src/services/auth';
+import { bookinnApi, uploadLocalImage, type ApiProperty } from './src/services/api';
+import { registerForBookInnPush } from './src/services/push';
 import { AppText } from './src/components/UI';
 import {
   AccountMenuScreen, BookmarksScreen, BookingScreen, FilterScreen, ForgotPasswordScreen,
@@ -20,6 +22,8 @@ import {
 } from './src/screens/HostScreens';
 
 type LocalStay = { id: string; propertyId: string; checkIn: string; checkOut: string; reviewed: boolean };
+type RemoteStay = { id: string; property_id: string; property_name: string; check_in: string; check_out: string; status: string; review_id?: string | null; booking_reference?: string; room_type?: string; total_amount?: number | string };
+type RemoteNotification = { id: string; category: string; title: string; body: string; data?: Record<string, unknown>; read_at?: string | null; created_at: string };
 
 const TAB_GUEST: Partial<Record<ScreenName, 'home' | 'bookmarks' | 'bookings' | 'profile'>> = {
   home: 'home', bookmarks: 'bookmarks', guestBookings: 'bookings', profile: 'profile',
@@ -27,6 +31,31 @@ const TAB_GUEST: Partial<Record<ScreenName, 'home' | 'bookmarks' | 'bookings' | 
 const HOST_ROUTES = new Set<ScreenName>(['hostDashboard', 'hostListings', 'createListing', 'messages', 'hostInsights', 'hostSettings', 'hostProfile']);
 const ADMIN_ROUTES = new Set<ScreenName>(['adminUsers', 'adminApprovals', 'adminBookings']);
 const ADMIN_ALLOWED_ROUTES = new Set<ScreenName>(['hostDashboard', 'adminUsers', 'adminApprovals', 'adminBookings']);
+
+function mapApiProperty(source: ApiProperty): Property {
+  const kind = ({ apartment: 'Apartment', hotel: 'Hotel', hostel: 'Hostel', guest_house: 'Guest house' } as Record<string, string>)[source.kind] || source.kind;
+  return {
+    id: source.id, name: source.name, area: source.area || source.city, location: source.location || source.address,
+    price: Number(source.price || 0), rating: Number(source.rating || 0), reviews: Number(source.reviews || 0),
+    rooms: source.roomTypes.reduce((sum, room) => sum + Number(room.availableUnits || 0), 0), baths: 0, sqft: 0, latitude: source.latitude ?? null, longitude: source.longitude ?? null,
+    kind, image: 0, description: source.description || '', amenities: source.amenities || [], photos: source.photos || [],
+    roomTypes: source.roomTypes.map((room) => ({
+      id: room.id, name: room.name, description: room.description || '', capacity: room.capacity ?? undefined,
+      price: Number(room.price), pricePeriod: room.pricePeriod, availableUnits: Number(room.availableUnits),
+      amenities: room.amenities || [], photos: room.photos || [],
+    })),
+    hostId: source.hostId, status: source.status === 'published' ? 'Published' : source.status === 'draft' ? 'Draft' : 'Pending',
+  };
+}
+
+function toDateOnly(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) throw new Error('Please select valid booking dates.');
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 function HostBottomTabs({ active, navigate, admin = false }: { active: string; navigate: (screen: ScreenName) => void; admin?: boolean }) {
   const insets = useSafeAreaInsets();
@@ -68,6 +97,10 @@ export default function App() {
   const [userEmail, setUserEmail] = useState('guest@bookinn.demo');
   const [property, setProperty] = useState<Property>(properties[0]);
   const [availableProperties, setAvailableProperties] = useState<Property[]>(properties);
+  const [hostProperties, setHostProperties] = useState<Property[]>(properties.filter((item) => item.hostId === 'demo-host-001'));
+  const [remoteBookings, setRemoteBookings] = useState<Array<Record<string, unknown>>>([]);
+  const [remoteStays, setRemoteStays] = useState<RemoteStay[]>([]);
+  const [remoteNotifications, setRemoteNotifications] = useState<RemoteNotification[]>([]);
   const [selectedRoomTypeId, setSelectedRoomTypeId] = useState<string | undefined>(undefined);
   const [hostApplications, setHostApplications] = useState(initialHostApplications);
   const [savedIds, setSavedIds] = useState<string[]>(['BK-002']);
@@ -84,9 +117,67 @@ export default function App() {
   const [activeReviewBookingId, setActiveReviewBookingId] = useState<string | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [readReviewNotificationIds, setReadReviewNotificationIds] = useState<string[]>([]);
+  const [activeRemoteBookingId, setActiveRemoteBookingId] = useState<string | null>(null);
+  const [activeRemotePaymentReference, setActiveRemotePaymentReference] = useState<string | null>(null);
+
+  const refreshRemoteRoleData = async (targetRole: UserRole) => {
+    if (targetRole === 'guest') {
+      const [bookmarks, notifications, stays, bookings] = await Promise.allSettled([
+        bookinnApi.account.bookmarks(), bookinnApi.account.notifications(), bookinnApi.account.travelHistory(), bookinnApi.bookings.mine(),
+      ]);
+      if (bookmarks.status === 'fulfilled') setSavedIds((bookmarks.value as any).bookmarks.map((item: any) => item.id));
+      if (notifications.status === 'fulfilled') {
+        const data = notifications.value as any;
+        setRemoteNotifications(data.notifications || []);
+        setUnreadNotifications(Number(data.unreadCount || 0));
+      }
+      if (stays.status === 'fulfilled') setRemoteStays((stays.value as any).stays || []);
+      if (bookings.status === 'fulfilled') setRemoteBookings((bookings.value as any).bookings || []);
+    } else if (targetRole === 'host') {
+      const [mine, bookings] = await Promise.allSettled([bookinnApi.properties.mine(), bookinnApi.bookings.host()]);
+      if (mine.status === 'fulfilled') setHostProperties(mine.value.properties.map(mapApiProperty));
+      if (bookings.status === 'fulfilled') setRemoteBookings((bookings.value as any).bookings || []);
+    } else if (targetRole === 'admin') {
+      const [queue, bookings] = await Promise.allSettled([bookinnApi.applications.adminQueue(''), bookinnApi.admin.bookings()]);
+      if (queue.status === 'fulfilled') setHostApplications((queue.value as any).applications.map((item: any) => ({ id: item.id, applicantName: item.applicant_name, email: item.email, phone: item.phone, businessName: item.business_name, propertyTypes: item.property_types || [], submittedAt: item.created_at, status: item.status === 'approved' ? 'Approved' : item.status === 'rejected' ? 'Rejected' : 'Pending' })));
+      if (bookings.status === 'fulfilled') setRemoteBookings((bookings.value as any).bookings || []);
+    }
+  };
+
+  useEffect(() => {
+    if (!backendModeEnabled()) return;
+    let cancelled = false;
+    const loadRemote = async () => {
+      try {
+        const restored = await restoreRemoteSession();
+        if (!cancelled && restored) {
+          setRole(restored.role);
+          setHasHostAccess(restored.hasHostAccess);
+          setUserId(restored.id);
+          setUserName(restored.name);
+          setUserEmail(restored.email);
+          setScreen(restored.role === 'guest' ? 'home' : 'hostDashboard');
+          void registerForBookInnPush().catch((error) => console.warn('[BookInn] Push registration skipped:', error));
+          await refreshRemoteRoleData(restored.role);
+        }
+      } catch { /* A stale token is handled by the API client; remain at sign-in. */ }
+      try {
+        const response = await bookinnApi.properties.search({ limit: 50 });
+        if (!cancelled) setAvailableProperties(response.properties.map(mapApiProperty));
+      } catch (error) {
+        console.warn('[BookInn] Could not load properties from API:', error instanceof Error ? error.message : error);
+      }
+    };
+    void loadRemote();
+    return () => { cancelled = true; };
+  }, []);
 
   const navigate = useCallback((next: ScreenName) => {
-    if (next === 'notifications') setUnreadNotifications(0);
+    if (next === 'notifications') {
+      setUnreadNotifications(0);
+      if (backendModeEnabled()) void bookinnApi.account.markAllNotificationsRead().catch(() => {});
+      setRemoteNotifications((items) => items.map((item) => ({ ...item, read_at: item.read_at || new Date().toISOString() })));
+    }
     if (role === 'admin' && HOST_ROUTES.has(next) && !ADMIN_ALLOWED_ROUTES.has(next)) {
       setScreen('hostDashboard');
       return;
@@ -114,25 +205,65 @@ export default function App() {
     setScreen(previous);
   }, [history, role]);
 
-  const toggleSave = (id: string) => setSavedIds((old) => old.includes(id) ? old.filter((saved) => saved !== id) : [...old, id]);
+  const toggleSave = (id: string) => {
+    const wasSaved = savedIds.includes(id);
+    setSavedIds((old) => wasSaved ? old.filter((saved) => saved !== id) : [...old, id]);
+    if (backendModeEnabled()) {
+      const action = wasSaved ? bookinnApi.account.removeBookmark(id) : bookinnApi.account.addBookmark(id);
+      void action.catch((error) => {
+        setSavedIds((old) => wasSaved ? [...old, id] : old.filter((saved) => saved !== id));
+        console.warn('[BookInn] Bookmark update failed:', error instanceof Error ? error.message : error);
+      });
+    }
+  };
   const updateBooking = (patch: Partial<BookingDetails>) => setBooking((old) => ({ ...old, ...patch }));
   const selectProperty = (nextProperty: Property) => {
     setProperty(nextProperty);
     setSelectedRoomTypeId(undefined);
     setBooking((old) => ({ ...old, selectedRoomTypeId: undefined }));
   };
-  const createListing = (nextProperty: Property) => {
+  const createListing = async (nextProperty: Property) => {
+    if (backendModeEnabled()) {
+      const generalPhotos = await Promise.all((nextProperty.photos || []).map((uri) => uploadLocalImage(uri, 'property')));
+      const roomTypes = await Promise.all((nextProperty.roomTypes || []).map(async (room) => ({
+        name: room.name, description: room.description, capacity: room.capacity ?? null, price: room.price,
+        pricePeriod: room.pricePeriod, availableUnits: room.availableUnits, unitLabel: 'room', amenities: room.amenities,
+        photos: await Promise.all((room.photos || []).map((uri) => uploadLocalImage(uri, 'room'))),
+      })));
+      const locationParts = nextProperty.area.split(',').map((part) => part.trim()).filter(Boolean);
+      const city = locationParts.length > 1 ? locationParts[locationParts.length - 2] : locationParts[0] || nextProperty.area;
+      const region = locationParts.length > 1 ? locationParts[locationParts.length - 1] : city;
+      const created = await bookinnApi.properties.create({
+        name: nextProperty.name, kind: nextProperty.kind as 'Apartment' | 'Hotel' | 'Hostel' | 'Guest house',
+        description: nextProperty.description, address: nextProperty.location, area: locationParts[0], city, region,
+        baths: nextProperty.baths, sqft: nextProperty.sqft, amenities: nextProperty.amenities, latitude: nextProperty.latitude ?? null, longitude: nextProperty.longitude ?? null, googlePlaceId: nextProperty.googlePlaceId ?? null,
+        photos: generalPhotos.map((photo, index) => ({ url: photo.url, publicId: photo.publicId, isCover: index === 0 })),
+        roomTypes,
+      });
+      const published = await bookinnApi.properties.publish(created.property.id);
+      const mapped = mapApiProperty(published.property);
+      setAvailableProperties((old) => [mapped, ...old.filter((item) => item.id !== mapped.id)]);
+      setHostProperties((old) => [mapped, ...old.filter((item) => item.id !== mapped.id)]);
+      setProperty(mapped);
+      setSelectedRoomTypeId(mapped.roomTypes?.[0]?.id);
+      return;
+    }
     setAvailableProperties((old) => [nextProperty, ...old]);
+    setHostProperties((old) => [nextProperty, ...old]);
     setProperty(nextProperty);
     setSelectedRoomTypeId(nextProperty.roomTypes?.[0]?.id);
   };
-  const resolveHostApplication = (id: string, status: HostApplicationStatus) => {
+  const resolveHostApplication = async (id: string, status: HostApplicationStatus) => {
+    if (backendModeEnabled()) {
+      await bookinnApi.applications.decide(id, status === 'Approved' ? 'approved' : 'rejected');
+      const refreshed = await bookinnApi.applications.adminQueue('');
+      setHostApplications((refreshed as any).applications.map((item: any) => ({ id: item.id, applicantName: item.applicant_name, email: item.email, phone: item.phone, businessName: item.business_name, propertyTypes: item.property_types || [], submittedAt: item.created_at, status: item.status === 'approved' ? 'Approved' : item.status === 'rejected' ? 'Rejected' : 'Pending' })));
+      return;
+    }
     setHostApplications((old) => old.map((application) => application.id === id ? { ...application, status } : application));
   };
 
-  const handleSignIn = async (email: string, password: string) => {
-    const approvedHostEmails = hostApplications.filter((application) => application.status === 'Approved').map((application) => application.email);
-    const session = await signInDemo(email, password, approvedHostEmails);
+  const applySession = (session: { id: string; name: string; email: string; role: UserRole; hasHostAccess: boolean }) => {
     setRole(session.role);
     setHasHostAccess(session.hasHostAccess);
     setUserId(session.id);
@@ -142,14 +273,48 @@ export default function App() {
     setScreen(session.role === 'admin' || session.role === 'host' ? 'hostDashboard' : 'home');
   };
 
-  const handleSignUp = (name: string, email: string) => {
-    setRole('guest');
-    setHasHostAccess(false);
-    setUserId(`demo-guest-${email.trim().toLowerCase()}`);
-    setUserName(name.split(' ')[0]);
-    setUserEmail(email);
-    setHistory([]);
-    setScreen('home');
+  const handleSignIn = async (email: string, password: string) => {
+    if (backendModeEnabled()) {
+      const session = await signInRemote(email, password);
+      applySession(session);
+      void registerForBookInnPush().catch((error) => console.warn('[BookInn] Push registration skipped:', error));
+      try {
+        const response = await bookinnApi.properties.search({ limit: 50 });
+        setAvailableProperties(response.properties.map(mapApiProperty));
+      } catch { /* keep current cache */ }
+      await refreshRemoteRoleData(session.role);
+      return;
+    }
+    const approvedHostEmails = hostApplications.filter((application) => application.status === 'Approved').map((application) => application.email);
+    applySession(await signInDemo(email, password, approvedHostEmails));
+  };
+
+  const handleSignUp = async (name: string, email: string, phone: string, password: string) => {
+    if (backendModeEnabled()) {
+      const response = await registerRemote({ name, email, phone, password });
+      return { verificationRequired: response.emailVerificationRequired, developmentCode: response.developmentCode };
+    }
+    const session = { id: `demo-guest-${email.trim().toLowerCase()}`, name: name.split(' ')[0], email, role: 'guest' as UserRole, hasHostAccess: false };
+    applySession(session);
+    return { completed: true };
+  };
+
+  const handleVerifyEmail = async (email: string, code: string) => {
+    const session = await verifyEmailRemote(email, code);
+    applySession(session);
+    void registerForBookInnPush().catch((error) => console.warn('[BookInn] Push registration skipped:', error));
+    await refreshRemoteRoleData(session.role);
+  };
+
+  const handlePasswordResetRequest = async (email: string) => {
+    if (!backendModeEnabled()) return '246810';
+    const response = await bookinnApi.auth.requestPasswordReset(email);
+    return response.developmentCode;
+  };
+
+  const handlePasswordResetConfirm = async (email: string, code: string, password: string) => {
+    if (!backendModeEnabled()) return;
+    await bookinnApi.auth.confirmPasswordReset(email, code, password);
   };
 
   const startBooking = () => {
@@ -161,7 +326,27 @@ export default function App() {
     navigate('booking');
   };
 
-  const completeBooking = () => {
+  const completeBooking = async (payment?: { method: 'mobile_money' | 'card' | 'bank_transfer'; phone?: string; provider?: 'mtn' | 'atl' | 'vod' }) => {
+    if (backendModeEnabled()) {
+      if (!booking.selectedRoomTypeId) throw new Error('Select a room type before confirming the booking.');
+      const created = await bookinnApi.bookings.create({
+        roomTypeId: booking.selectedRoomTypeId, checkIn: toDateOnly(booking.checkIn), checkOut: toDateOnly(booking.checkOut),
+        guests: booking.guests, units: 1, paymentMethod: payment?.method || 'mobile_money',
+      });
+      setActiveRemoteBookingId(created.booking.id);
+      const paymentResult = await bookinnApi.payments.initialize({
+        bookingId: created.booking.id, method: payment?.method || 'mobile_money', phone: payment?.phone, provider: payment?.provider,
+      });
+      setActiveRemotePaymentReference(paymentResult.payment.reference);
+      if ((paymentResult as any).alreadyPaid || paymentResult.payment.status === 'success') {
+        setBookingConfirmed(true);
+        return;
+      }
+      // The mobile-money flow requires the guest to approve the prompt on their phone.
+      // Card/bank payments continue through the provider authorization URL.
+      if (paymentResult.payment.authorizationUrl) await Linking.openURL(paymentResult.payment.authorizationUrl);
+      return;
+    }
     const id = `BOOKING-${Date.now()}`;
     setStays((old) => [...old, { id, propertyId: property.id, checkIn: booking.checkIn, checkOut: booking.checkOut, reviewed: false }]);
     if (booking.selectedRoomTypeId) {
@@ -174,13 +359,31 @@ export default function App() {
     setBookingConfirmed(true);
   };
 
+  const verifyRemotePayment = async () => {
+    if (!activeRemotePaymentReference) throw new Error('There is no payment reference to verify.');
+    const result = await bookinnApi.payments.verify(activeRemotePaymentReference) as { status: string; bookingId?: string; providerMessage?: string };
+    if (result.status !== 'success') {
+      if (result.status === 'refunded') throw new Error('The payment was refunded because the booking could not be confirmed.');
+      if (result.status === 'refund_pending' || result.status === 'refund_action_required') throw new Error('The booking hold expired after payment. A refund is being processed; contact BookInn support if it does not arrive.');
+      throw new Error(result.providerMessage || 'Payment is still pending. Approve the prompt and check again.');
+    }
+    setBookingConfirmed(true);
+  };
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const reviewRequests = useMemo(() => stays.filter((stay) => {
-    const checkout = new Date(stay.checkOut);
-    checkout.setHours(0, 0, 0, 0);
-    return !stay.reviewed && Number.isFinite(checkout.getTime()) && checkout <= today;
-  }).map((stay) => ({ id: stay.id, property: availableProperties.find((p) => p.id === stay.propertyId) ?? property, checkOut: stay.checkOut })), [stays, property, availableProperties]);
+  const reviewRequests = useMemo(() => {
+    const local = stays.filter((stay) => {
+      const checkout = new Date(stay.checkOut); checkout.setHours(0, 0, 0, 0);
+      return !stay.reviewed && Number.isFinite(checkout.getTime()) && checkout <= today;
+    }).map((stay) => ({ id: stay.id, property: availableProperties.find((p) => p.id === stay.propertyId) ?? property, checkOut: stay.checkOut }));
+    const remote = remoteStays.filter((stay) => {
+      const checkout = new Date(stay.check_out); checkout.setHours(0, 0, 0, 0);
+      return !stay.review_id && ['confirmed', 'checked_in', 'completed'].includes(stay.status) && Number.isFinite(checkout.getTime()) && checkout <= today;
+    }).map((stay) => ({ id: stay.id, property: availableProperties.find((p) => p.id === stay.property_id) ?? { ...property, id: stay.property_id, name: stay.property_name }, checkOut: stay.check_out }));
+    return [...remote, ...local];
+  }, [stays, remoteStays, property, availableProperties]);
+
   useEffect(() => {
     if (screen === 'notifications' && reviewRequests.length) {
       setReadReviewNotificationIds((old) => Array.from(new Set([...old, ...reviewRequests.map((request) => request.id)])));
@@ -193,8 +396,12 @@ export default function App() {
     setProperty(request.property);
     navigate('review');
   };
-  const onReviewSubmitted = () => {
-    if (activeReviewBookingId) setStays((old) => old.map((stay) => stay.id === activeReviewBookingId ? { ...stay, reviewed: true } : stay));
+  const onReviewSubmitted = async (rating = 5, body = '') => {
+    if (!activeReviewBookingId) throw new Error('There is no completed booking selected for review.');
+    if (backendModeEnabled()) {
+      await bookinnApi.reviews.create({ bookingId: activeReviewBookingId, rating, body });
+      setRemoteStays((old) => old.map((stay) => stay.id === activeReviewBookingId ? { ...stay, review_id: 'submitted' } : stay));
+    } else setStays((old) => old.map((stay) => stay.id === activeReviewBookingId ? { ...stay, reviewed: true } : stay));
     setActiveReviewBookingId(null);
   };
   const canReview = !!activeReviewBookingId && reviewRequests.some((request) => request.id === activeReviewBookingId);
@@ -207,21 +414,22 @@ export default function App() {
       updateBooking({ selectedRoomTypeId: id, guests: room?.capacity ? Math.min(booking.guests, room.capacity) : booking.guests });
     },
     onToggleSave: toggleSave, booking, updateBooking,
-    onBookingComplete: completeBooking, searchFilters, onApplyFilters: setSearchFilters,
+    onBookingComplete: completeBooking, onVerifyRemotePayment: verifyRemotePayment, remotePaymentPending: !!activeRemotePaymentReference && !bookingConfirmed, remoteBookingId: activeRemoteBookingId || undefined, searchFilters, onApplyFilters: setSearchFilters,
     currentRole: role, currentUserId: userId, userName, userEmail, onSetRole: setRole, hasHostAccess,
     notificationsCount: unreadNotifications + unreadReviewNotifications,
     bookingConfirmed, onCloseBookingSuccess: () => setBookingConfirmed(false),
     onViewTicket: () => { setBookingConfirmed(false); navigate('ticket'); },
     canReview, onReviewSubmitted,
     onCreateListing: createListing, hostApplications, onResolveHostApplication: resolveHostApplication,
+    remoteBookings, remoteNotifications, hostProperties, hostAvailableProperties: hostProperties,
   };
 
   let content: React.ReactNode;
   switch (screen) {
     case 'onboarding': content = <OnboardingScreen navigate={navigate} />; break;
     case 'signin': content = <SignInScreen navigate={navigate} onSignIn={handleSignIn} />; break;
-    case 'signup': content = <SignUpScreen navigate={navigate} onSignUp={handleSignUp} />; break;
-    case 'forgot': content = <ForgotPasswordScreen navigate={navigate} />; break;
+    case 'signup': content = <SignUpScreen navigate={navigate} onSignUp={handleSignUp} onVerifyEmail={handleVerifyEmail} />; break;
+    case 'forgot': content = <ForgotPasswordScreen navigate={navigate} onRequestReset={handlePasswordResetRequest} onConfirmReset={handlePasswordResetConfirm} />; break;
     case 'home': content = <HomeScreen {...common} />; break;
     case 'search': content = <SearchScreen {...common} />; break;
     case 'filters': content = <FilterScreen {...common} />; break;
