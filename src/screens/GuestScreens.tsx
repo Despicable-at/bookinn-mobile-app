@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Image,
   ImageBackground,
   Modal,
@@ -9,6 +10,7 @@ import {
   StyleSheet,
   TextInput,
   View,
+  type ImageSourcePropType,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { OpenStreetMapView } from '../components/OpenStreetMapView';
@@ -17,7 +19,7 @@ import * as Sharing from 'expo-sharing';
 import { theme } from '../theme';
 import { categories, paymentMethods, properties } from '../data';
 import { calculateNights, calculateRoomCharge, filterProperties } from '../utils';
-import type { BookingDetails, Property, ScreenName, SearchFilters, UserRole } from '../types';
+import type { BookingDetails, Property, RoomType, ScreenName, SearchFilters, UserRole } from '../types';
 import {
   AppText,
   BottomTabs,
@@ -67,6 +69,19 @@ export type GuestBaseProps = {
   onViewTicket?: () => void;
   canReview?: boolean;
   onReviewSubmitted?: (rating?: number, body?: string) => void | Promise<void>;
+  paymentsEnabled?: boolean;
+  bookingHoldCreated?: boolean;
+  bookingHoldExpiresAt?: string | null;
+  onCloseBookingHold?: () => void;
+  onViewBookings?: () => void;
+  remoteMode?: boolean;
+  onSearchProperties?: (query: string, category: string, filters: SearchFilters) => Promise<void>;
+  onSignOut?: () => void | Promise<void>;
+  onViewBookingTicket?: (bookingId: string) => void;
+  onCancelBooking?: (bookingId: string) => void | Promise<void>;
+  onMessageHost?: (property: Property) => void | Promise<void>;
+  onSaveProfile?: (name: string, phone: string) => void | Promise<void>;
+  remoteStays?: Array<Record<string, unknown>>;
 };
 
 export type ReviewRequest = {
@@ -107,8 +122,8 @@ export function SignInScreen({ navigate, onSignIn }: {
   navigate: (screen: ScreenName) => void;
   onSignIn: (email: string, password: string) => Promise<void>;
 }) {
-  const [email, setEmail] = useState('guest@bookinn.demo');
-  const [password, setPassword] = useState('password123');
+  const [email, setEmail] = useState(() => isBackendMode() ? '' : 'guest@bookinn.demo');
+  const [password, setPassword] = useState(() => isBackendMode() ? '' : 'password123');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -142,6 +157,9 @@ export function SignInScreen({ navigate, onSignIn }: {
         <AppText size={17} color={theme.colors.muted}>Don't have an account? </AppText>
         <Pressable onPress={() => navigate('signup')}><AppText size={15} color={theme.colors.primaryDark} weight="700">Sign Up</AppText></Pressable>
       </View>
+      <Pressable onPress={() => navigate('hostActivate')} style={{ alignSelf: 'center', marginTop: 14, paddingVertical: 7 }}>
+        <AppText size={12} color={theme.colors.primaryDark} weight="700">Approved as a host? Activate your account</AppText>
+      </Pressable>
       <View style={styles.orRow}><View style={styles.orLine} /><AppText size={17} color={theme.colors.muted}>or continue with</AppText><View style={styles.orLine} /></View>
       <View style={styles.socialRow}>
         {[{ icon: 'logo-facebook' as const, label: 'Facebook' }, { icon: 'logo-google' as const, label: 'Google' }, { icon: 'logo-apple' as const, label: 'Apple' }].map((item) => (
@@ -255,10 +273,56 @@ export function ForgotPasswordScreen({ navigate, onRequestReset, onConfirmReset 
   );
 }
 
-export function HomeScreen({ navigate, onSelectProperty, savedIds, onToggleSave, userName, notificationsCount = 0, availableProperties = properties }: Pick<GuestBaseProps, 'navigate' | 'onSelectProperty' | 'savedIds' | 'onToggleSave' | 'userName' | 'notificationsCount' | 'availableProperties'>) {
+export function HostActivationScreen({ navigate, onActivateHost }: {
+  navigate: (screen: ScreenName) => void;
+  onActivateHost: (email: string, code: string, password: string) => Promise<void>;
+}) {
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setError('');
+    if (!email.trim().includes('@')) return setError('Enter the email address used for your host application.');
+    if (!/^\d{6}$/.test(code.trim())) return setError('Enter the six-digit host activation code.');
+    if (password.length < 8) return setError('Choose a password with at least 8 characters.');
+    if (password !== confirmPassword) return setError('Your passwords do not match.');
+    setBusy(true);
+    try { await onActivateHost(email.trim(), code.trim(), password); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Host account activation failed.'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <ScreenShell contentStyle={styles.authContent} background="#FFFFFF">
+      <TopBar title="Activate host account" onBack={() => navigate('signin')} />
+      <View style={{ marginTop: 24, marginBottom: 20 }}>
+        <View style={styles.bigIcon}><Ionicons name="home-outline" size={30} color={theme.colors.primaryDark} /></View>
+        <AppText size={23} weight="800" style={{ marginTop: 16, fontFamily: 'CeraPro-Medium' }}>Your host application was approved</AppText>
+        <AppText size={12} color={theme.colors.muted} style={{ marginTop: 8, lineHeight: 19 }}>Enter the email address used on the BookInn website, the six-digit activation code, and choose a password to open your host account.</AppText>
+      </View>
+      <InputField label="Application email" icon="mail-outline" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
+      <InputField label="Host activation code" icon="key-outline" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" maxLength={6} />
+      <InputField label="Create password" icon="lock-closed-outline" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry />
+      <InputField label="Confirm password" icon="lock-closed-outline" value={confirmPassword} onChangeText={setConfirmPassword} placeholder="Confirm your password" secureTextEntry />
+      {isBackendMode() ? <AppText size={10} color={theme.colors.muted} style={{ marginBottom: 10 }}>Development setup: the activation code is printed in the backend terminal after the administrator approves your application. Email delivery can be enabled when an email provider is configured.</AppText> : <AppText size={10} color={theme.colors.muted} style={{ marginBottom: 10 }}>Host activation is available when the BookInn backend is connected.</AppText>}
+      {error ? <AppText size={11} color={theme.colors.danger} style={{ marginBottom: 10 }}>{error}</AppText> : null}
+      <PrimaryButton title={busy ? 'Activating account…' : 'Activate host account'} loading={busy} onPress={() => void submit()} />
+      <Pressable onPress={() => navigate('signin')} style={{ alignSelf: 'center', marginTop: 18 }}><AppText size={12} weight="700" color={theme.colors.primaryDark}>Back to sign in</AppText></Pressable>
+    </ScreenShell>
+  );
+}
+
+export function HomeScreen({ navigate, onSelectProperty, savedIds, onToggleSave, userName, notificationsCount = 0, availableProperties = properties, onSearchProperties }: Pick<GuestBaseProps, 'navigate' | 'onSelectProperty' | 'savedIds' | 'onToggleSave' | 'userName' | 'notificationsCount' | 'availableProperties' | 'onSearchProperties'>) {
   const [category, setCategory] = useState('');
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => availableProperties.filter((p) => !category || p.kind.toLowerCase() === category.toLowerCase()), [category, availableProperties]);
+  useEffect(() => {
+    if (!isBackendMode() || !onSearchProperties) return;
+    const timer = setTimeout(() => { void onSearchProperties(query, category || 'All', { kind: 'All', minPrice: '', maxPrice: '', rating: 'Any', amenities: [] }).catch((error) => console.warn('[BookInn] Home property search failed:', error instanceof Error ? error.message : error)); }, 350);
+    return () => clearTimeout(timer);
+  }, [query, category, onSearchProperties]);
   return (
     <ScreenShell scroll={false} contentStyle={{ paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 }}>
       <ScrollView style={{ flex: 1 }} stickyHeaderIndices={[0]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
@@ -293,7 +357,7 @@ export function HomeScreen({ navigate, onSelectProperty, savedIds, onToggleSave,
           </View>
           <SectionHeading title="Top-rated choices" action="See all" onAction={() => navigate('search')} titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 4 }}>
-            {(filtered.length ? filtered : availableProperties).map((p) => <PropertyCard key={p.id} property={p} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />)}
+            {(category ? filtered : availableProperties).map((p) => <PropertyCard key={p.id} property={p} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />)}
           </ScrollView>
           <SectionHeading title="Close to your location" action="See all" onAction={() => navigate('search')} titleStyle={{ fontFamily: 'CeraPro-Medium' }}/>
           {availableProperties.slice(1, 3).map((p) => <PropertyCard key={p.id} property={p} horizontal={false} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />)}
@@ -304,9 +368,22 @@ export function HomeScreen({ navigate, onSelectProperty, savedIds, onToggleSave,
   );
 }
 
-export function SearchScreen({ navigate, goBack, onSelectProperty, savedIds, onToggleSave, searchFilters, availableProperties = properties }: Pick<GuestBaseProps, 'navigate' | 'goBack' | 'onSelectProperty' | 'savedIds' | 'onToggleSave' | 'searchFilters' | 'availableProperties'>) {
+export function SearchScreen({ navigate, goBack, onSelectProperty, savedIds, onToggleSave, searchFilters, availableProperties = properties, onSearchProperties }: Pick<GuestBaseProps, 'navigate' | 'goBack' | 'onSelectProperty' | 'savedIds' | 'onToggleSave' | 'searchFilters' | 'availableProperties' | 'onSearchProperties'>) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All');
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  useEffect(() => {
+    if (!isBackendMode() || !onSearchProperties) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      setSearching(true); setSearchError('');
+      void onSearchProperties(query, category, searchFilters)
+        .catch((error) => { if (active) setSearchError(error instanceof Error ? error.message : 'Property search is temporarily unavailable.'); })
+        .finally(() => { if (active) setSearching(false); });
+    }, 400);
+    return () => { active = false; clearTimeout(timer); };
+  }, [query, category, searchFilters, onSearchProperties]);
   const results = filterProperties(availableProperties, query, { ...searchFilters, kind: category === 'All' ? searchFilters.kind : category });
   const locationLabel = query.trim() || 'Tema, Greater Accra';
   return (
@@ -352,6 +429,8 @@ export function SearchScreen({ navigate, goBack, onSelectProperty, savedIds, onT
             <View><AppText size={16} weight="500" style={{fontFamily: 'CeraPro-Medium'}}>Showing {results.length} results</AppText></View>
             <Pressable style={styles.sortButton} onPress={() => navigate('filters')}><Ionicons name="filter-outline" size={16} /><AppText size={11} weight="600">Sort</AppText></Pressable>
           </View>
+          {searching ? <AppText size={9} color={theme.colors.muted} style={{ marginBottom: 5 }}>Searching live BookInn listings…</AppText> : null}
+          {searchError ? <AppText size={9} color={theme.colors.danger} style={{ marginBottom: 5 }}>{searchError}</AppText> : null}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 13, height: 35, marginBottom: 15, }} style={{ marginBottom: 8 }}>
             {['All', ...categories].map((item) => <Chip key={item} label={item} active={category === item} onPress={() => setCategory(item)} />)}
           </ScrollView>
@@ -405,10 +484,10 @@ export function FilterScreen({ navigate, goBack, searchFilters, onApplyFilters }
   );
 }
 
-export function PropertyDetailsScreen({ property, navigate, goBack, onStartBooking, savedIds, onToggleSave, selectedRoomTypeId, onSelectRoomType }: GuestBaseProps & { onStartBooking: () => void }) {
+export function PropertyDetailsScreen({ property, navigate, goBack, onStartBooking, savedIds, onToggleSave, selectedRoomTypeId, onSelectRoomType, onMessageHost }: GuestBaseProps & { onStartBooking: () => void }) {
   const saved = savedIds.includes(property.id);
-  const roomTypes = property.roomTypes ?? [];
-  const selectedRoomType = roomTypes.find((room) => room.id === selectedRoomTypeId);
+  const roomTypes: RoomType[] = property.roomTypes ?? [];
+  const selectedRoomType = roomTypes.find((room: RoomType) => room.id === selectedRoomTypeId);
   const heroSource = property.photos?.[0] ? { uri: property.photos[0] } : propertyImageSource(property);
   return (
     <ScreenShell scroll={false} contentStyle={{ paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 }}>
@@ -428,17 +507,17 @@ export function PropertyDetailsScreen({ property, navigate, goBack, onStartBooki
             </View>
             <View style={styles.detailMetaRow}><AppText size={12} style={{fontFamily: 'CeraPro-Medium'}}><Ionicons name="star" color={theme.colors.yellow} size={13} /> {property.rating} ({property.reviews} reviews)</AppText><AppText size={12} color={theme.colors.muted}>·</AppText><AppText size={12} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{property.kind}</AppText></View>
             <Divider />
-            <View style={styles.hostRow}><View style={styles.avatar}><AppText size={13} color="#FFFFFF" weight="700">VX</AppText></View><View style={{ flex: 1 }}><AppText size={13} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Property host</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>BookInn verified host</AppText></View><Pressable style={styles.messageButton} onPress={() => navigate('messages')}><Ionicons name="chatbubble-ellipses-outline" size={18} color={theme.colors.primaryDark} /></Pressable></View>
+            <View style={styles.hostRow}><View style={styles.avatar}><AppText size={13} color="#FFFFFF" weight="700">VX</AppText></View><View style={{ flex: 1 }}><AppText size={13} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Property host</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>BookInn verified host</AppText></View><Pressable style={styles.messageButton} onPress={() => { if (onMessageHost) void onMessageHost(property); else navigate('messages'); }}><Ionicons name="chatbubble-ellipses-outline" size={18} color={theme.colors.primaryDark} /></Pressable></View>
             <SectionHeading titleStyle={{fontFamily: 'CeraPro-Medium'}} title="Property gallery" action="See all" onAction={() => navigate('gallery')} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {(property.photos?.length ? property.photos : []).map((uri, index) => <Image key={`${uri}-${index}`} source={{ uri }} style={styles.galleryImage} />)}
+              {(property.photos?.length ? property.photos : []).map((uri: string, index: number) => <Image key={`${uri}-${index}`} source={{ uri }} style={styles.galleryImage} />)}
               {!property.photos?.length ? <><Image source={propertyImages[property.image]} style={styles.galleryImage} /><Image source={propertyImages[1 - property.image]} style={styles.galleryImage} /></> : null}
             </ScrollView>
             <SectionHeading titleStyle={{fontFamily: 'CeraPro-Medium'}} title="About this neighbourhood" />
             <AppText size={12} weight='400' color={theme.colors.inkSoft}  style={{ lineHeight: 19, fontFamily: 'CeraPro-Medium' }}>{property.description} The neighbourhood is vibrant and welcoming, with easy access to everyday amenities and convenient transport links.</AppText>
             <SectionHeading title="Room types and units" titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
             <AppText size={10} color={theme.colors.muted} style={{ marginTop: -3, marginBottom: 9, fontFamily: 'CeraPro-Medium' }}>Choose the exact room or unit you want to reserve. Each option has its own price, amenities and availability.</AppText>
-            {roomTypes.map((room) => {
+            {roomTypes.map((room: RoomType) => {
               const active = room.id === selectedRoomTypeId;
               const photo = room.photos[0] ? { uri: room.photos[0] } : heroSource;
               const unavailable = room.availableUnits <= 0;
@@ -446,15 +525,15 @@ export function PropertyDetailsScreen({ property, navigate, goBack, onStartBooki
                 <View style={styles.roomChoiceTop}><Image source={photo} style={styles.roomChoiceImage} /><View style={{ flex: 1, minWidth: 0 }}><AppText size={13} weight="800" numberOfLines={2} style={{fontFamily: 'CeraPro-Medium'}}>{room.name}</AppText><AppText size={10} color={theme.colors.muted} style={{ marginTop: 3 }}>{room.capacity ? `Up to ${room.capacity} occupants` : 'Occupancy details not specified'}</AppText><AppText size={9} color={room.availableUnits > 0 ? theme.colors.primaryDark : theme.colors.danger} weight="700" style={{ marginTop: 3 }}>{unavailable ? 'Currently unavailable' : `${room.availableUnits} unit${room.availableUnits === 1 ? '' : 's'} available`}</AppText></View><View style={[styles.roomSelectCircle, active && styles.roomSelectCircleActive]}>{active ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}</View></View>
                 <View style={styles.roomPriceLine}><AppText size={15} weight="800" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>₵{room.price.toLocaleString()}</AppText><AppText size={10} color={theme.colors.muted}>{room.pricePeriod === 'year' ? '/ year' : '/ day'}</AppText></View>
                 {room.description ? <AppText size={10} color={theme.colors.inkSoft} style={{ marginTop: 5 }}>{room.description}</AppText> : null}
-                {room.amenities.length ? <View style={styles.roomAmenities}>{room.amenities.map((amenity) => <View key={amenity} style={styles.roomAmenityChip}><Ionicons name="checkmark-circle-outline" size={11} color={theme.colors.primaryDark} /><AppText size={9} color={theme.colors.inkSoft}>{amenity}</AppText></View>)}</View> : null}
-                {room.photos.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginTop: 9 }}>{room.photos.slice(1).map((uri, index) => <Image key={`${uri}-${index}`} source={{ uri }} style={styles.roomGalleryThumb} />)}</ScrollView> : null}
+                {room.amenities.length ? <View style={styles.roomAmenities}>{room.amenities.map((amenity: string) => <View key={amenity} style={styles.roomAmenityChip}><Ionicons name="checkmark-circle-outline" size={11} color={theme.colors.primaryDark} /><AppText size={9} color={theme.colors.inkSoft}>{amenity}</AppText></View>)}</View> : null}
+                {room.photos.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginTop: 9 }}>{room.photos.slice(1).map((uri: string, index: number) => <Image key={`${uri}-${index}`} source={{ uri }} style={styles.roomGalleryThumb} />)}</ScrollView> : null}
               </Pressable>;
             })}
             {!roomTypes.length ? <SurfaceCard style={{ padding: 12 }}><AppText size={11} color={theme.colors.muted}>Room options are being updated by the host. Please check back later.</AppText></SurfaceCard> : null}
             <SectionHeading title="Location" titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
             <Pressable style={styles.mapDetail} onPress={() => navigate('location')}><View style={styles.mapRoadA} /><View style={styles.mapRoadB} /><View style={styles.mapRoadC} /><View style={styles.detailMapPin}><Ionicons name="location" size={26} color={theme.colors.primaryDark} /></View><AppText size={10} color={theme.colors.inkSoft} style={{ position: 'absolute', bottom: 10, left: 12 }}>{property.location} · Tap for map</AppText></Pressable>
             <SectionHeading title="Property amenities" titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
-            <View style={styles.amenityGrid}>{property.amenities.map((a, i) => <View key={a} style={styles.amenityItem}><Ionicons name={['snow-outline', 'flash-outline', 'wifi-outline', 'restaurant-outline', 'shield-checkmark-outline'][i % 5] as any} size={16} color={theme.colors.primaryDark} /><AppText size={12}>{a}</AppText></View>)}</View>
+            <View style={styles.amenityGrid}>{property.amenities.map((a: string, i: number) => <View key={a} style={styles.amenityItem}><Ionicons name={['snow-outline', 'flash-outline', 'wifi-outline', 'restaurant-outline', 'shield-checkmark-outline'][i % 5] as any} size={16} color={theme.colors.primaryDark} /><AppText size={12}>{a}</AppText></View>)}</View>
             <SectionHeading title="Reviews" titleStyle={{fontFamily: 'CeraPro-Medium'}} action="See all" onAction={() => navigate('reviews')} />
             {[1, 2].map((n) => <SurfaceCard key={n} style={{ marginBottom: 10 }}><View style={{ flexDirection: 'row', gap: 3, marginBottom: 7 }}>{[1, 2, 3, 4, 5].map((star) => <Ionicons key={star} name="star" size={12} color={theme.colors.yellow} />)}</View><AppText size={12} color={theme.colors.inkSoft}>“I've been consistently impressed with the quality of service provided by the host. The space was clean, comfortable and very welcoming.”</AppText><AppText size={11} weight="700" style={{ marginTop: 9 }}>John D.</AppText></SurfaceCard>)}
           </View>
@@ -483,7 +562,8 @@ function sameCalendarDay(a: Date | null, b: Date): boolean {
 }
 
 export function BookingScreen({ property, booking, updateBooking, navigate, goBack }: GuestBaseProps) {
-  const selectedRoomType = property.roomTypes?.find((room) => room.id === booking.selectedRoomTypeId);
+  const [checkingAvailability, setCheckingAvailability] = useState(false);
+  const selectedRoomType = property.roomTypes?.find((room: RoomType) => room.id === booking.selectedRoomTypeId);
   const maxGuests = selectedRoomType?.capacity ?? 12;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -510,7 +590,8 @@ export function BookingScreen({ property, booking, updateBooking, navigate, goBa
   while (calendarCells.length % 7 !== 0) calendarCells.push(null);
   const nights = checkOut ? calculateNights(bookingDateLabel(checkIn), bookingDateLabel(checkOut)) : 0;
   const accommodationCharge = calculateRoomCharge(selectedRoomType, property.price, nights);
-  const total = nights > 0 ? accommodationCharge + 25 : 0;
+  const estimatedFees = isBackendMode() ? 0 : 25;
+  const total = nights > 0 ? accommodationCharge + estimatedFees : 0;
   const canGoBackMonth = visibleMonth.getFullYear() > today.getFullYear() || (visibleMonth.getFullYear() === today.getFullYear() && visibleMonth.getMonth() > today.getMonth());
   const annualCheckoutFloor = selectedRoomType?.pricePeriod === 'year' ? addOneYear(checkIn) : null;
   const selectDate = (date: Date) => {
@@ -561,17 +642,26 @@ export function BookingScreen({ property, booking, updateBooking, navigate, goBa
           {selectedRoomType?.pricePeriod === 'year' ? <AppText size={10} color={theme.colors.muted} style={{ marginTop: 13 }}>Annual room pricing requires a minimum 12-month stay. Choose the check-in field and a date, then choose a check-out date at least one year later.</AppText> : !checkOut ? <AppText size={10} color={theme.colors.muted} style={{ marginTop: 13 }}>Choose a check-in date, then select a later check-out date. Past dates are unavailable.</AppText> : null}
         </ScrollView>
         <View style={styles.bookingEstimateSheet}>
-          <View style={{ flex: 1 }}><AppText size={18} weight="800" color={theme.colors.primaryDark}>₵{total.toLocaleString()}</AppText><AppText size={9} color={theme.colors.muted}>Estimated Total{nights ? ` · ${selectedRoomType?.pricePeriod === 'year' ? `${Math.max(1, Math.ceil(nights / 365))} year(s)` : `${nights} nights`}` : ''}</AppText></View>
-          <PrimaryButton title="Continue" disabled={!checkOut || nights < 1} onPress={() => { updateBooking({ checkIn: bookingDateLabel(checkIn), checkOut: checkOut ? bookingDateLabel(checkOut) : '', }); navigate('payment'); }} style={{ minWidth: 132 }} />
+          <View style={{ flex: 1 }}><AppText size={18} weight="800" color={theme.colors.primaryDark}>₵{total.toLocaleString()}</AppText><AppText size={9} color={theme.colors.muted}>Estimated Total{nights ? ` · ${selectedRoomType?.pricePeriod === 'year' ? `${Math.max(1, Math.ceil(nights / 365))} year(s)` : `${nights} nights`}${isBackendMode() ? ' · no service fee in free mode' : ' · includes demo fee'}` : ''}</AppText></View>
+          <PrimaryButton title={checkingAvailability ? 'Checking...' : 'Continue'} loading={checkingAvailability} disabled={!checkOut || nights < 1 || checkingAvailability || !selectedRoomType} onPress={() => {
+            const continueToPayment = () => { updateBooking({ checkIn: bookingDateLabel(checkIn), checkOut: checkOut ? bookingDateLabel(checkOut) : '', }); navigate('payment'); };
+            if (!isBackendMode() || !selectedRoomType) { continueToPayment(); return; }
+            const toIso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+            setCheckingAvailability(true);
+            void bookinnApi.bookings.availability(selectedRoomType.id, toIso(checkIn), toIso(checkOut as Date), 1)
+              .then((result: any) => { if (!result.available) { Alert.alert('Room unavailable', `Only ${result.availableUnits} unit(s) are available for the selected dates. Please choose different dates or another room type.`); return; } continueToPayment(); })
+              .catch((error) => Alert.alert('Unable to check availability', error instanceof Error ? error.message : 'Please try again.'))
+              .finally(() => setCheckingAvailability(false));
+          }} style={{ minWidth: 132 }} />
         </View>
       </View>
     </ScreenShell>
   );
 }
 
-export function PaymentScreen({ property, booking, updateBooking, navigate, goBack, onBookingComplete, bookingConfirmed = false, onCloseBookingSuccess, onViewTicket, onVerifyRemotePayment, remotePaymentPending = false }: GuestBaseProps) {
+export function PaymentScreen({ property, booking, updateBooking, navigate, goBack, onBookingComplete, bookingConfirmed = false, onCloseBookingSuccess, onViewTicket, onVerifyRemotePayment, remotePaymentPending = false, paymentsEnabled = true, bookingHoldCreated = false, bookingHoldExpiresAt, onCloseBookingHold, onViewBookings }: GuestBaseProps) {
   const nights = calculateNights(booking.checkIn, booking.checkOut);
-  const selectedRoomType = property.roomTypes?.find((room) => room.id === booking.selectedRoomTypeId);
+  const selectedRoomType = property.roomTypes?.find((room: RoomType) => room.id === booking.selectedRoomTypeId);
   const accommodationTotal = calculateRoomCharge(selectedRoomType, property.price, nights);
   const bookingTotal = accommodationTotal + 25;
   const [momoPhone, setMomoPhone] = useState('');
@@ -580,9 +670,10 @@ export function PaymentScreen({ property, booking, updateBooking, navigate, goBa
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
   const method = booking.paymentMethod === 'Debit or Credit Card' ? 'card' : booking.paymentMethod === 'Bank Transfer' ? 'bank_transfer' : 'mobile_money';
+  const isZeroCostApiMode = isBackendMode() && !paymentsEnabled;
   const submitPayment = async () => {
     setError('');
-    if (method === 'mobile_money' && momoPhone.replace(/\D/g, '').length < 9) {
+    if (paymentsEnabled && method === 'mobile_money' && momoPhone.replace(/\D/g, '').length < 9) {
       setError('Enter the Mobile Money phone number to continue.');
       return;
     }
@@ -608,17 +699,20 @@ export function PaymentScreen({ property, booking, updateBooking, navigate, goBa
       <SurfaceCard><AppText size={11} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Date</AppText><View style={styles.costRow}><AppText size={10} color={theme.colors.muted}>Check in</AppText><AppText size={10} color={theme.colors.muted}>{booking.checkIn}</AppText></View><View style={styles.costRow}><AppText size={10} color={theme.colors.muted}>Check out</AppText><AppText size={10} color={theme.colors.muted}>{booking.checkOut}</AppText></View><Divider /><View style={styles.costRow}><AppText size={11} weight="700">Guest count</AppText><AppText size={10} color={theme.colors.muted}>{booking.guests} guests</AppText></View></SurfaceCard>
       <SectionHeading titleStyle={{fontFamily: 'CeraPro-Medium'}} title="Price Details" action="More info" onAction={() => {}} />
       <SurfaceCard><View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>{selectedRoomType?.pricePeriod === 'year' ? `${Math.max(1, Math.ceil(nights / 365))} year(s) · annual room rate` : `${nights} nights`}</AppText><AppText size={11}>₵{accommodationTotal.toLocaleString()}</AppText></View><View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Taxes & fees</AppText><AppText size={11}>₵25</AppText></View><Divider /><View style={styles.costRow}><AppText size={12} weight="700">Total Price</AppText><AppText size={15} weight="800" color={theme.colors.primaryDark}>₵{bookingTotal.toLocaleString()}</AppText></View></SurfaceCard>
-      <SectionHeading titleStyle={{fontFamily: 'CeraPro-Medium'}} title="Pay with" action="Manage" onAction={() => navigate('paymentDetails')} />
+      {isZeroCostApiMode ? <SurfaceCard style={{ padding: 13, marginTop: 12, backgroundColor: theme.colors.primaryPale }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Ionicons name="information-circle-outline" size={19} color={theme.colors.primaryDark} /><AppText size={12} weight="700" color={theme.colors.primaryDark}>Payments are not enabled yet</AppText></View><AppText size={10} color={theme.colors.inkSoft} style={{ marginTop: 6, lineHeight: 16 }}>You can create a temporary reservation hold while BookInn is in its free development setup. No payment will be collected and your stay is not confirmed.</AppText></SurfaceCard> : <><SectionHeading titleStyle={{fontFamily: 'CeraPro-Medium'}} title="Pay with" action="Manage" onAction={() => navigate('paymentDetails')} />
       <SurfaceCard style={{ paddingVertical: 4 }}>{paymentMethods.map((item, i) => <Pressable key={item} onPress={() => { updateBooking({ paymentMethod: item }); setError(''); }} style={styles.paymentOption}><View style={styles.paymentIcon}><Ionicons name={['phone-portrait-outline', 'business-outline', 'card-outline'][i] as any} size={18} color={theme.colors.inkSoft} /></View><AppText size={12} weight="600" style={{ flex: 1 }}>{item}</AppText><View style={[styles.radio, booking.paymentMethod === item && styles.radioSelected]}>{booking.paymentMethod === item ? <View style={styles.radioDot} /> : null}</View></Pressable>)}</SurfaceCard>
       {method === 'mobile_money' ? <SurfaceCard style={{ padding: 12, marginTop: 10 }}>
         <AppText size={12} weight="700">Mobile Money details</AppText>
         <AppText size={10} color={theme.colors.muted} style={{ marginTop: 3, marginBottom: 9 }}>A payment approval prompt will be sent to this wallet.</AppText>
         <View style={{ flexDirection: 'row', gap: 7, marginBottom: 10 }}>{([{id:'mtn',label:'MTN MoMo'},{id:'atl',label:'AT Money'},{id:'vod',label:'Telecel Cash'}] as const).map((item) => <Chip key={item.id} label={item.label} active={momoNetwork === item.id} onPress={() => setMomoNetwork(item.id)} />)}</View>
         <InputField label="Mobile Money number" icon="phone-portrait-outline" value={momoPhone} onChangeText={setMomoPhone} keyboardType="phone-pad" placeholder="024 XXX XXXX" />
-      </SurfaceCard> : null}
+      </SurfaceCard> : null}</>}
       {error ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 10 }}>{error}</AppText> : null}
-      {!remotePaymentPending ? <PrimaryButton title={submitting ? 'Starting payment...' : 'Confirm payment'} disabled={submitting} onPress={submitPayment} style={{ marginTop: 18 }} /> : <PrimaryButton title={verifying ? 'Checking payment...' : 'I have completed payment · Verify'} disabled={verifying} onPress={verifyPayment} style={{ marginTop: 18 }} />}
+      {!remotePaymentPending ? <PrimaryButton title={isZeroCostApiMode ? (submitting ? 'Creating reservation hold...' : 'Create temporary reservation hold') : (submitting ? 'Starting payment...' : 'Confirm payment')} disabled={submitting} onPress={submitPayment} style={{ marginTop: 18 }} /> : <PrimaryButton title={verifying ? 'Checking payment...' : 'I have completed payment · Verify'} disabled={verifying} onPress={verifyPayment} style={{ marginTop: 18 }} />}
       {remotePaymentPending && method === 'mobile_money' ? <AppText size={10} color={theme.colors.muted} center style={{ marginTop: 8 }}>Approve the payment request on your phone, then tap Verify.</AppText> : null}
+      <Modal visible={bookingHoldCreated} transparent animationType="fade" onRequestClose={onCloseBookingHold}>
+        <View style={styles.successModalOverlay}><View style={styles.successModalCard}><View style={styles.successCircleSmall}><Ionicons name="time-outline" size={31} color="#FFFFFF" /></View><AppText size={18} weight="800" center style={{ marginTop: 17, fontFamily: 'CeraPro-Medium' }}>Reservation hold created</AppText><AppText size={10} color={theme.colors.muted} center style={{ marginTop: 7, lineHeight: 16 }}>Your room has been temporarily reserved. No money has been charged and the booking is not confirmed. Complete payment when BookInn enables online payments.</AppText>{bookingHoldExpiresAt ? <AppText size={9} color={theme.colors.muted} center style={{ marginTop: 8 }}>Hold expires: {new Date(bookingHoldExpiresAt).toLocaleString()}</AppText> : null}<PrimaryButton title="View my bookings" onPress={onViewBookings || onCloseBookingHold || (() => navigate('guestBookings'))} style={{ width: '78%', marginTop: 20 }} /><Pressable onPress={onCloseBookingHold} style={{ paddingVertical: 12 }}><AppText size={12} weight="600" color={theme.colors.inkSoft}>Close</AppText></Pressable></View></View>
+      </Modal>
       <Modal visible={bookingConfirmed} transparent animationType="fade" onRequestClose={onCloseBookingSuccess}>
         <View style={styles.successModalOverlay}><View style={styles.successModalCard}><View style={styles.successCircleSmall}><Ionicons name="checkmark" size={36} color="#FFFFFF" /></View><AppText size={18} weight="800" center style={{ marginTop: 17, fontFamily: 'CeraPro-Medium' }}>Payment Successful</AppText><AppText size={10} color={theme.colors.muted} center style={{ marginTop: 5 }}>Your booking is confirmed.</AppText><PrimaryButton title="View ticket" onPress={() => onViewTicket ? onViewTicket() : navigate('ticket')} style={{ width: '72%', marginTop: 22 }} /><Pressable onPress={onCloseBookingSuccess} style={{ paddingVertical: 13 }}><AppText size={12} weight="600" color={theme.colors.inkSoft}>Cancel</AppText></Pressable></View></View>
       </Modal>
@@ -765,12 +859,23 @@ export function BookmarksScreen({ navigate, goBack, onSelectProperty, savedIds, 
   );
 }
 
-export function GuestBookingsScreen({ navigate, goBack, onSelectProperty, remoteBookings = [] }: Pick<GuestBaseProps, 'navigate' | 'goBack' | 'onSelectProperty' | 'remoteBookings'>) {
+export function GuestBookingsScreen({ navigate, goBack, onSelectProperty, remoteBookings = [], remoteMode = false, onViewBookingTicket, onCancelBooking, availableProperties = properties }: Pick<GuestBaseProps, 'navigate' | 'goBack' | 'onSelectProperty' | 'remoteBookings' | 'remoteMode' | 'onViewBookingTicket' | 'onCancelBooking' | 'availableProperties'>) {
   const [tab, setTab] = useState('Upcoming');
   const localRows = [
     { id: 'demo-booking', propertyName: 'Zolindia Vine', area: 'Community 26, Tema', status: 'confirmed', checkIn: '2026-03-12', checkOut: '2026-03-16', amount: '₵2,025' },
   ];
-  const rows = remoteBookings.length ? remoteBookings.map((row) => ({ id: String(row.id), propertyName: String(row.property_name_snapshot || row.property_name || 'BookInn property'), area: String(row.property_address_snapshot || ''), status: String(row.status || ''), checkIn: String(row.check_in || ''), checkOut: String(row.check_out || ''), amount: `₵${Number(row.total_amount || 0).toLocaleString()}` })) : localRows;
+  const rows = remoteMode
+    ? remoteBookings.map((row) => ({
+        id: String(row.id),
+        propertyId: String(row.propertyId || row.property_id || ''),
+        propertyName: String(row.propertyName || row.property_name_snapshot || row.property_name || 'BookInn property'),
+        area: String(row.propertyAddress || row.property_address_snapshot || row.address || ''),
+        status: String(row.status || ''),
+        checkIn: String(row.checkIn || row.check_in || ''),
+        checkOut: String(row.checkOut || row.check_out || ''),
+        amount: `₵${Number(row.total ?? row.total_amount ?? 0).toLocaleString()}`,
+      }))
+    : localRows;
   const filtered = rows.filter((row) => tab === 'Upcoming' ? ['pending_payment','confirmed','checked_in','pending'].includes(row.status) : tab === 'Completed' ? ['completed','refunded'].includes(row.status) : ['cancelled','expired'].includes(row.status));
   return (
     <ScreenShell bottom>
@@ -783,19 +888,21 @@ export function GuestBookingsScreen({ navigate, goBack, onSelectProperty, remote
         <View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Check out</AppText><AppText size={11} weight="600">{row.checkOut ? new Date(row.checkOut).toLocaleDateString() : '—'}</AppText></View>
         <View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Booking total</AppText><AppText size={12} weight="800" color={theme.colors.primaryDark}>{row.amount}</AppText></View>
         <View style={{ flexDirection: 'row', gap: 9, marginTop: 14 }}>
-          {['confirmed','checked_in','completed'].includes(row.status) ? <PrimaryButton title="View ticket" onPress={() => navigate('ticket')} style={{ flex: 1 }} /> : null}
-          {tab === 'Upcoming' ? <PrimaryButton title="Property" secondary onPress={() => { const match = properties.find((item) => item.name === row.propertyName); if (match) onSelectProperty(match); navigate('property'); }} style={{ flex: 1 }} /> : null}
+          {['confirmed','checked_in','completed'].includes(row.status) ? <PrimaryButton title="View ticket" onPress={() => onViewBookingTicket ? onViewBookingTicket(row.id) : navigate('ticket')} style={{ flex: 1 }} /> : null}
+          {tab === 'Upcoming' && row.status === 'pending_payment' && remoteMode && onCancelBooking ? <PrimaryButton title="Release unpaid hold" secondary onPress={() => Alert.alert('Release this reservation?', 'This will cancel the unpaid hold and return the room units to availability.', [{ text: 'Keep hold', style: 'cancel' }, { text: 'Release hold', style: 'destructive', onPress: () => { void Promise.resolve(onCancelBooking(row.id)).then(() => Alert.alert('Hold released', 'The unpaid reservation has been cancelled.')).catch((error) => Alert.alert('Unable to release hold', error instanceof Error ? error.message : 'Please try again.')); } }])} style={{ flex: 1 }} /> : null}
+          {tab === 'Upcoming' ? <PrimaryButton title="Property" secondary onPress={() => { const match = availableProperties.find((item) => item.id === (row as any).propertyId || item.name === row.propertyName); if (match) onSelectProperty(match); navigate('property'); }} style={{ flex: 1 }} /> : null}
         </View>
       </SurfaceCard>)}
-      {!filtered.length ? <View style={styles.emptyState}><Ionicons name="calendar-outline" size={38} color={theme.colors.muted} /><AppText size={14} weight="700" style={{ marginTop: 12 }}>No {tab.toLowerCase()} bookings</AppText></View> : null}
+      {!filtered.length ? <View style={styles.emptyState}><Ionicons name="calendar-outline" size={38} color={theme.colors.muted} /><AppText size={14} weight="700" style={{ marginTop: 12 }}>No {tab.toLowerCase()} bookings</AppText><AppText size={10} color={theme.colors.muted} style={{ marginTop: 5 }}>{remoteMode ? 'Your live BookInn reservations will appear here.' : ''}</AppText></View> : null}
       <PageFooterSpace />
     </ScreenShell>
   );
 }
 
-export function ProfileScreen({ navigate, goBack, userName, userEmail = 'guest@bookinn.demo', hasHostAccess = false, onSetRole }: Pick<GuestBaseProps, 'navigate' | 'goBack' | 'userName' | 'userEmail' | 'hasHostAccess' | 'onSetRole'>) {
+export function ProfileScreen({ navigate, goBack, userName, userEmail = 'guest@bookinn.demo', hasHostAccess = false, onSetRole, onSignOut }: Pick<GuestBaseProps, 'navigate' | 'goBack' | 'userName' | 'userEmail' | 'hasHostAccess' | 'onSetRole' | 'onSignOut'>) {
   const items: { icon: keyof typeof Ionicons.glyphMap; label: string; screen: ScreenName }[] = [
     { icon: 'person-circle-outline', label: 'Personal details', screen: 'personalDetails' },
+    { icon: 'chatbubble-ellipses-outline', label: 'Messages', screen: 'messages' },
     { icon: 'time-outline', label: 'Travel history', screen: 'travelHistory' },
     { icon: 'settings-outline', label: 'General settings', screen: 'settings' },
     { icon: 'card-outline', label: 'Payment details', screen: 'paymentDetails' },
@@ -807,21 +914,23 @@ export function ProfileScreen({ navigate, goBack, userName, userEmail = 'guest@b
       <View style={styles.profileHero}><View style={styles.profileAvatar}><AppText size={29} color="#FFFFFF" weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{userName.slice(0, 1).toUpperCase()}</AppText></View><AppText size={20} weight="800" style={{ marginTop: 12, fontFamily: 'CeraPro-Medium' }}>{userName}</AppText><AppText size={12} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{userEmail}</AppText></View>
       <SurfaceCard style={{ padding: 4 }}>{items.map((item) => <Pressable key={item.label} onPress={() => navigate(item.screen)} style={styles.profileMenuItem}><Ionicons name={item.icon} size={21} color={theme.colors.inkSoft} /><AppText size={13} weight="600" style={{ flex: 1 }}>{item.label}</AppText><Ionicons name="chevron-forward" size={17} color={theme.colors.muted} /></Pressable>)}</SurfaceCard>
       {hasHostAccess ? <><SectionHeading title="Property owner tools" /><Pressable style={styles.switchHost} onPress={() => { onSetRole('host'); navigate('hostDashboard'); }}><View style={{ flex: 1 }}><AppText size={14} weight="700">Switch to host dashboard</AppText><AppText size={11} color={theme.colors.muted}>Your host application has been approved</AppText></View><Ionicons name="arrow-forward-circle" size={25} color={theme.colors.primaryDark} /></Pressable></> : <><SectionHeading title="For property owners" /><View style={styles.ownerInfo}><Ionicons name="home-outline" size={21} color={theme.colors.primaryDark} /><View style={{ flex: 1 }}><AppText size={12} weight="700">List your property on BookInn</AppText><AppText size={10} color={theme.colors.muted}>Owner applications and verification are handled on the BookInn website.</AppText></View></View></>}
-      <Pressable style={{ alignSelf: 'center', marginTop: 22 }} onPress={() => navigate('signin')}><AppText size={12} weight="700" color={theme.colors.danger}>Sign out</AppText></Pressable>
+      <Pressable style={{ alignSelf: 'center', marginTop: 22 }} onPress={() => { if (onSignOut) void onSignOut(); else navigate('signin'); }}><AppText size={12} weight="700" color={theme.colors.danger}>Sign out</AppText></Pressable>
       <PageFooterSpace />
     </ScreenShell>
   );
 }
 
-export function AccountMenuScreen({ title, navigate, goBack }: { title: string; navigate: (screen: ScreenName) => void; goBack: () => void }) {
+export function AccountMenuScreen({ title, navigate, goBack, userName = 'Benedict', userEmail = 'guest@bookinn.demo', onSaveProfile, remoteMode = false, remoteStays = [] }: { title: string; navigate: (screen: ScreenName) => void; goBack: () => void; userName?: string; userEmail?: string; onSaveProfile?: (name: string, phone: string) => void | Promise<void>; remoteMode?: boolean; remoteStays?: Array<Record<string, unknown>> }) {
   const [toggle, setToggle] = useState(true);
-  const [name, setName] = useState('Benedict');
-  const [email, setEmail] = useState('guest@bookinn.demo');
+  const [name, setName] = useState(userName);
+  const [email, setEmail] = useState(userEmail);
+  const [phone, setPhone] = useState('');
+  const [saving, setSaving] = useState(false);
   let body: React.ReactNode;
   if (title === 'Personal details') {
-    body = <><InputField label="Full name" value={name} onChangeText={setName} icon="person-outline" /><InputField label="Email address" value={email} onChangeText={setEmail} icon="mail-outline" /><InputField label="Phone number" value="+233 24 000 0000" icon="call-outline" /><InputField label="Date of birth" value="12 / 05 / 1998" icon="calendar-outline" /><PrimaryButton title="Save changes" onPress={() => {}} /></>;
+    body = <><InputField label="Full name" value={name} onChangeText={setName} icon="person-outline" /><InputField label="Email address" value={email} onChangeText={setEmail} icon="mail-outline" editable={false} /><InputField label="Phone number" value={phone} onChangeText={setPhone} icon="call-outline" keyboardType="phone-pad" /><PrimaryButton title={saving ? 'Saving...' : 'Save changes'} loading={saving} onPress={() => { setSaving(true); Promise.resolve(onSaveProfile?.(name, phone)).then(() => Alert.alert('Profile updated', 'Your profile details have been saved.')).catch((error) => Alert.alert('Unable to save profile', error instanceof Error ? error.message : 'Please try again.')).finally(() => setSaving(false)); }} /></>;
   } else if (title === 'Travel history') {
-    body = <><SurfaceCard><View style={styles.costRow}><AppText size={12} weight="700">Zolindia Vine</AppText><AppText size={10} color={theme.colors.primaryDark}>Completed</AppText></View><AppText size={11} color={theme.colors.muted}>Tema · March 12–16, 2026</AppText><Divider /><View style={styles.costRow}><AppText size={12} weight="700">Sena Hotel</AppText><AppText size={10} color={theme.colors.primaryDark}>Completed</AppText></View><AppText size={11} color={theme.colors.muted}>Tema · January 08–10, 2026</AppText></SurfaceCard></>;
+    body = <>{remoteMode ? (remoteStays.length ? remoteStays.map((stay) => <SurfaceCard key={String(stay.id)} style={{ marginBottom: 10 }}><View style={styles.costRow}><AppText size={12} weight="700">{String(stay.property_name || 'BookInn property')}</AppText><AppText size={10} color={theme.colors.primaryDark}>{String(stay.status || '').replaceAll('_', ' ')}</AppText></View><AppText size={11} color={theme.colors.muted}>{String(stay.check_in || '')} – {String(stay.check_out || '')}</AppText><AppText size={10} color={theme.colors.muted}>{String(stay.room_type || '')} · {stay.total_amount ? `₵${Number(stay.total_amount).toLocaleString()}` : ''}</AppText></SurfaceCard>) : <SurfaceCard><AppText size={11} color={theme.colors.muted}>Your completed and past reservations will appear here after you stay.</AppText></SurfaceCard>) : <SurfaceCard><View style={styles.costRow}><AppText size={12} weight="700">Zolindia Vine</AppText><AppText size={10} color={theme.colors.primaryDark}>Completed</AppText></View><AppText size={11} color={theme.colors.muted}>Tema · March 12–16, 2026</AppText><Divider /><View style={styles.costRow}><AppText size={12} weight="700">Sena Hotel</AppText><AppText size={10} color={theme.colors.primaryDark}>Completed</AppText></View><AppText size={11} color={theme.colors.muted}>Tema · January 08–10, 2026</AppText></SurfaceCard>}</>;
   } else if (title === 'General settings') {
     body = <SurfaceCard>{['Push notifications', 'Booking updates', 'Promotional emails', 'Biometric login'].map((item) => <Pressable key={item} style={styles.paymentOption} onPress={() => setToggle(!toggle)}><AppText size={12} weight="600" style={{ flex: 1 }}>{item}</AppText><View style={[styles.fakeSwitch, toggle && styles.fakeSwitchOn]}><View style={[styles.fakeSwitchKnob, toggle && styles.fakeSwitchKnobOn]} /></View></Pressable>)}</SurfaceCard>;
   } else if (title === 'Payment details') {
@@ -834,12 +943,12 @@ export function AccountMenuScreen({ title, navigate, goBack }: { title: string; 
 
 
 export function GalleryScreen({ property, goBack }: Pick<GuestBaseProps, 'property' | 'goBack'>) {
-  const images = property.photos?.length ? property.photos.map((uri) => ({ uri })) : [propertyImages[property.image], propertyImages[1 - property.image], propertyImages[property.image], propertyImages[1 - property.image]];
+  const images: ImageSourcePropType[] = property.photos?.length ? property.photos.map((uri: string) => ({ uri })) : [propertyImages[property.image], propertyImages[1 - property.image], propertyImages[property.image], propertyImages[1 - property.image]];
   return (
     <ScreenShell>
       <TopBar title="Gallery" onBack={goBack} />
       <View style={styles.galleryGrid}>
-        {images.map((source, index) => <Image key={index} source={source} style={styles.galleryGridImage} resizeMode="cover" />)}
+        {images.map((source: ImageSourcePropType, index: number) => <Image key={index} source={source} style={styles.galleryGridImage} resizeMode="cover" />)}
       </View>
       <AppText size={10} color={theme.colors.muted} center style={{ marginTop: 12 }}>Property photos · {property.name}</AppText>
     </ScreenShell>

@@ -1,7 +1,7 @@
 export type UserRole = 'guest' | 'host' | 'admin';
 
 export type ScreenName =
-  | 'onboarding' | 'signin' | 'signup' | 'forgot'
+  | 'onboarding' | 'signin' | 'signup' | 'forgot' | 'hostActivate'
   | 'home' | 'search' | 'filters' | 'property' | 'gallery' | 'location' | 'reviews' | 'notifications'
   | 'booking' | 'payment' | 'success' | 'ticket' | 'review'
   | 'bookmarks' | 'guestBookings' | 'profile' | 'personalDetails'

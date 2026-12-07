@@ -36,6 +36,13 @@ export async function verifyEmailRemote(email: string, code: string): Promise<De
   return mapApiUser(response.user);
 }
 
+
+export async function activateApprovedHostRemote(email: string, code: string, newPassword: string): Promise<DemoSession> {
+  const response = await bookinnApi.auth.activateHost(email, code, newPassword);
+  await saveAuthTokens(response.accessToken, response.refreshToken);
+  return mapApiUser(response.user);
+}
+
 export async function restoreRemoteSession(): Promise<DemoSession | null> {
   const token = await SecureStore.getItemAsync('bookinn.refresh-token');
   if (!token) return null;

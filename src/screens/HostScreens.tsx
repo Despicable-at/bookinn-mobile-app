@@ -46,11 +46,16 @@ export type HostProps = {
   remoteBookings?: Array<Record<string, unknown>>;
   remoteNotifications?: Array<Record<string, unknown>>;
   onCreateListing?: (property: Property) => void | Promise<void>;
+  onUpdateListing?: (property: Property) => void | Promise<void>;
+  editingProperty?: Property | null;
+  onEditListing?: (property: Property) => void;
+  onNewListing?: () => void;
+  onSignOut?: () => void | Promise<void>;
   hostApplications?: HostApplication[];
   onResolveHostApplication?: (id: string, status: HostApplicationStatus) => void;
 };
 
-export function HostDashboardScreen({ navigate, currentRole, userName, hostApplications, availableProperties }: HostProps) {
+export function HostDashboardScreen({ navigate, currentRole, userName, hostApplications, availableProperties, onNewListing }: HostProps) {
   const isAdmin = currentRole === 'admin';
   const [period, setPeriod] = useState('Monthly');
   const [hostOverview, setHostOverview] = useState<any>(null);
@@ -90,12 +95,12 @@ export function HostDashboardScreen({ navigate, currentRole, userName, hostAppli
       <View style={styles.dashHeader}>
         <Pressable style={styles.menuBtn} onPress={() => setMenuOpen(true)} accessibilityRole="button" accessibilityLabel="Open navigation menu"><Ionicons name="menu-outline" size={24} color={theme.colors.ink} /></Pressable>
         <View style={{ flex: 1}}><AppText size={17} weight="800" style={{ fontFamily: 'CeraPro-Medium' }}>Dashboard</AppText></View>
-        <Pressable style={styles.notificationButton} onPress={() => navigate('messages')} accessibilityLabel="Notifications"><Ionicons name="notifications-outline" size={20} /><View style={styles.notificationBadge}><AppText size={8} weight="800" color="#FFFFFF">12</AppText></View></Pressable>
+        <Pressable style={styles.notificationButton} onPress={() => navigate('messages')} accessibilityLabel="Messages"><Ionicons name="notifications-outline" size={20} />{Number(hostOverview?.unreadMessages || 0) > 0 ? <View style={styles.notificationBadge}><AppText size={8} weight="800" color="#FFFFFF">{Number(hostOverview.unreadMessages) > 99 ? '99+' : hostOverview.unreadMessages}</AppText></View> : null}</Pressable>
       </View>
       <View style={styles.welcomeLine}><View><AppText size={24} color={theme.colors.ink} style={{ fontFamily: 'CeraPro-Medium' }}>Welcome {userName}!</AppText></View><View style={styles.hostAvatar}><AppText size={13} weight="800" color="#FFFFFF">{userName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</AppText></View></View>
       <View style={styles.statsGrid}>
-        <StatCard label="Units" value={hostOverview ? String(hostOverview.properties?.units_available || 0) : "10"} icon="home-city-outline" change={hostOverview ? `${hostOverview.properties?.published || 0} published listings` : "Total units available"} />
-        <StatCard label="Booking" value={hostOverview ? String(hostOverview.bookings?.total || 0) : "3"} icon="calendar-check-outline" change={hostOverview ? `${hostOverview.bookings?.upcoming || 0} upcoming` : "This month"} />
+        <StatCard label="Units" value={hostOverview ? String(hostOverview.properties?.units_available || 0) : (isBackendMode() ? '0' : '10')} icon="home-city-outline" change={hostOverview ? `${hostOverview.properties?.published || 0} published listings` : "Total units available"} />
+        <StatCard label="Booking" value={hostOverview ? String(hostOverview.bookings?.total || 0) : (isBackendMode() ? '0' : '3')} icon="calendar-check-outline" change={hostOverview ? `${hostOverview.bookings?.upcoming || 0} upcoming` : "This month"} />
       </View>
       <SurfaceCard style={{ marginTop: 14 }}>
         <View style={styles.chartHeading}><View><AppText size={15} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Revenue Overview</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Your earnings at a glance</AppText></View><Pressable style={styles.monthSelect} onPress={() => setPeriod(period === 'Monthly' ? 'Weekly' : 'Monthly')}><Ionicons name="calendar-outline" size={13} color={theme.colors.muted} /><AppText size={10} weight="600" style={{fontFamily: 'CeraPro-Medium'}}>{period}</AppText><Ionicons name="chevron-down" size={13} /></Pressable></View>
@@ -107,7 +112,7 @@ export function HostDashboardScreen({ navigate, currentRole, userName, hostAppli
       <View style={styles.activitiesFilter}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Recent property and booking events</AppText><Chip label="May" active /></View>
       {activityItems.map((item: any, index: number) => <SurfaceCard key={`${item.title}-${index}`} style={{ marginBottom: 10, padding: 12 }}><View style={styles.activityTitle}><View style={{ flex: 1 }}><AppText size={11} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.title}</AppText><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}} numberOfLines={1}>{item.detail}</AppText></View><View style={[styles.activityBadge, { backgroundColor: item.tint }]}><AppText size={9} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.status}</AppText></View></View><View style={[styles.activityProperty, { backgroundColor: item.tint }]}><AppText size={9} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Property</AppText><AppText size={10} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{item.property}</AppText></View></SurfaceCard>)}
       {hostOverview && !activityItems.length ? <AppText size={10} color={theme.colors.muted}>No recent bookings or activity yet.</AppText> : null}
-      <PrimaryButton title="New Listing" icon={<Ionicons name="add" size={19} color="#FFFFFF" />} onPress={() => navigate('createListing')} style={{ marginTop: 8 }} />
+      <PrimaryButton title="New Listing" icon={<Ionicons name="add" size={19} color="#FFFFFF" />} onPress={() => onNewListing ? onNewListing() : navigate('createListing')} style={{ marginTop: 8 }} />
       <PageFooterSpace />
       <Modal visible={menuOpen} transparent animationType="none" onRequestClose={() => setMenuOpen(false)}>
         <View style={styles.drawerModalRoot}>
@@ -169,7 +174,7 @@ export function AdminPlatformDashboardScreen({ navigate, userName, hostApplicati
   );
 }
 
-export function HostListingsScreen({ navigate, goBack, availableProperties, hostAvailableProperties, currentUserId }: HostProps) {
+export function HostListingsScreen({ navigate, goBack, availableProperties, hostAvailableProperties, currentUserId, onEditListing, onNewListing }: HostProps) {
   const [filter, setFilter] = useState('All');
   const source = (hostAvailableProperties ?? availableProperties ?? properties).filter((property) => !currentUserId || property.hostId === currentUserId);
   const listings = source.map((property, index) => ({
@@ -178,18 +183,18 @@ export function HostListingsScreen({ navigate, goBack, availableProperties, host
   })).filter((property) => filter === 'All' || property.status === filter);
   return (
     <ScreenShell bottom>
-      <TopBar title="My listings" titleStyle={{ fontFamily: 'CeraPro-Medium'}} onBack={goBack} right={<Pressable onPress={() => navigate('createListing')}><Ionicons name="add-circle-outline" size={24} color={theme.colors.primaryDark} /></Pressable>} />
+      <TopBar title="My listings" titleStyle={{ fontFamily: 'CeraPro-Medium'}} onBack={goBack} right={<Pressable onPress={() => onNewListing ? onNewListing() : navigate('createListing')}><Ionicons name="add-circle-outline" size={24} color={theme.colors.primaryDark} /></Pressable>} />
       <View style={styles.filterRow}>{['All', 'Published', 'Draft'].map((f) => <Chip key={f} label={f} active={filter === f} onPress={() => setFilter(f)} />)}</View>
       {listings.map((p) => <SurfaceCard key={p.id} style={{ padding: 10, marginBottom: 12 }}>
         <Image source={propertyImageSource(p)} style={styles.listingImage} />
         <View style={styles.listingLine}><View style={{ flex: 1 }}><AppText size={14} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{p.name}</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{p.area}</AppText></View><View style={[styles.statusPill, { backgroundColor: p.status === 'Draft' ? '#FFF2D2' : theme.colors.primaryPale }]}><AppText size={10} weight="700" color={p.status === 'Draft' ? '#A97815' : theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>{p.status}</AppText></View></View>
         <View style={styles.listingMeta}><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>From ₵{p.price.toLocaleString()}</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>· {p.roomTypes?.length ?? 0} room types</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>· {p.rooms} units</AppText></View>
-        {p.roomTypes?.slice(0, 2).map((room) => <View key={room.id} style={styles.roomMiniRow}><AppText size={10} weight="600" style={{ flex: 1, fontFamily: 'CeraPro-Medium' }}>{room.name}</AppText><AppText size={10} color={theme.colors.primaryDark} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>₵{room.price.toLocaleString()} / {room.pricePeriod === 'year' ? 'year' : 'night'} · {room.availableUnits} units</AppText></View>)}
+        {p.roomTypes?.slice(0, 2).map((room: RoomType) => <View key={room.id} style={styles.roomMiniRow}><AppText size={10} weight="600" style={{ flex: 1, fontFamily: 'CeraPro-Medium' }}>{room.name}</AppText><AppText size={10} color={theme.colors.primaryDark} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>₵{room.price.toLocaleString()} / {room.pricePeriod === 'year' ? 'year' : 'night'} · {room.availableUnits} units</AppText></View>)}
         <Divider />
-        <View style={{ flexDirection: 'row', gap: 9 }}><PrimaryButton title="Edit listing" secondary onPress={() => Alert.alert('Edit listing', 'Editing existing listings will be connected to the listing API in the next integration phase.')} style={{ flex: 1, minHeight: 40 }} /><PrimaryButton title="View bookings" onPress={() => navigate('hostInsights')} style={{ flex: 1, minHeight: 40 }} /></View>
+        <View style={{ flexDirection: 'row', gap: 9 }}><PrimaryButton title="Edit listing" secondary onPress={() => onEditListing ? onEditListing(p) : navigate('createListing')} style={{ flex: 1, minHeight: 40 }} /><PrimaryButton title="View bookings" onPress={() => navigate('hostInsights')} style={{ flex: 1, minHeight: 40 }} /></View>
       </SurfaceCard>)}
       {!listings.length ? <SurfaceCard style={{ padding: 18 }}><AppText size={12} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>There are no listings in this category yet.</AppText></SurfaceCard> : null}
-      <PrimaryButton title="Add a property" onPress={() => navigate('createListing')} style={{ marginTop: 4 }} />
+      <PrimaryButton title="Add a property" onPress={() => onNewListing ? onNewListing() : navigate('createListing')} style={{ marginTop: 4 }} />
       <PageFooterSpace />
     </ScreenShell>
   );
@@ -209,21 +214,22 @@ type RoomDraft = {
 const emptyRoomDraft = (): RoomDraft => ({ name: '', description: '', capacity: '', price: '', pricePeriod: 'night', availableUnits: '1', amenities: [], photos: [] });
 const roomAmenityOptions = ['Air conditioning', 'Wi-Fi', 'Private bathroom', 'TV', 'Kitchenette', 'Study desk', 'Wardrobe', 'Breakfast', 'Balcony', 'Laundry', 'Power backup', 'Security'];
 
-export function CreateListingScreen({ navigate, goBack, onCreateListing, currentUserId }: HostProps) {
-  const [kind, setKind] = useState('Apartment');
-  const [name, setName] = useState('');
-  const [location, setLocation] = useState('');
+export function CreateListingScreen({ navigate, goBack, onCreateListing, onUpdateListing, currentUserId, editingProperty }: HostProps) {
+  const [kind, setKind] = useState(editingProperty?.kind ?? 'Apartment');
+  const [name, setName] = useState(editingProperty?.name ?? '');
+  const [location, setLocation] = useState(editingProperty?.area ?? '');
   const [mapSuggestions, setMapSuggestions] = useState<any[]>([]);
-  const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(editingProperty?.latitude != null && editingProperty?.longitude != null ? { latitude: editingProperty.latitude, longitude: editingProperty.longitude } : null);
   const [searchingMap, setSearchingMap] = useState(false);
-  const [baths, setBaths] = useState('1');
-  const [mapAddress, setMapAddress] = useState('');
-  const [area, setArea] = useState('');
-  const [description, setDescription] = useState('');
-  const [imageUris, setImageUris] = useState<string[]>([]);
-  const [amenities, setAmenities] = useState<string[]>(['High speed internet']);
-  const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
+  const [baths, setBaths] = useState(String(editingProperty?.baths ?? 1));
+  const [mapAddress, setMapAddress] = useState(editingProperty?.location ?? '');
+  const [area, setArea] = useState(String(editingProperty?.sqft ?? ''));
+  const [description, setDescription] = useState(editingProperty?.description ?? '');
+  const [imageUris, setImageUris] = useState<string[]>(editingProperty?.photos ?? []);
+  const [amenities, setAmenities] = useState<string[]>(editingProperty?.amenities ?? ['High speed internet']);
+  const [roomTypes, setRoomTypes] = useState<RoomType[]>(editingProperty?.roomTypes ?? []);
   const [roomDraft, setRoomDraft] = useState<RoomDraft>(emptyRoomDraft);
+  const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
   const [created, setCreated] = useState(false);
   const [saving, setSaving] = useState(false);
   const amenityOptions = ['High speed internet', 'Air conditioning', 'Security', 'Kitchen', 'Power backup'];
@@ -269,19 +275,23 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
       return;
     }
     const newRoom: RoomType = {
-      id: `ROOM-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: editingRoomId || `ROOM-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       name: roomDraft.name.trim(), description: roomDraft.description.trim(), capacity,
       price, pricePeriod: roomDraft.pricePeriod, availableUnits: units,
       amenities: roomDraft.amenities, photos: roomDraft.photos,
     };
-    setRoomTypes((old) => [...old, newRoom]);
+    setRoomTypes((old) => editingRoomId
+      ? old.map((room) => room.id === editingRoomId ? newRoom : room)
+      : [...old, newRoom]);
     setRoomDraft(emptyRoomDraft());
+    setEditingRoomId(null);
   };
   const submitListing = async () => {
     if (!name.trim() || !location.trim()) { Alert.alert('Property details required', 'Enter the property name and location before creating the listing.'); return; }
     if (!roomTypes.length) { Alert.alert('Add a room or unit type', 'Add at least one room type with its own price and available quantity before creating the property.'); return; }
+    if (!editingProperty && imageUris.length === 0) { Alert.alert('Add property photos', 'Add at least one general property photo. Room-specific photos do not replace the overall property cover image.'); return; }
     const nextProperty: Property = {
-      id: `BK-${Date.now()}`, name: name.trim(), area: location.trim(), location: mapAddress.trim() || location.trim(),
+      id: editingProperty?.id ?? `BK-${Date.now()}`, name: name.trim(), area: location.trim(), location: mapAddress.trim() || location.trim(),
       price: roomTypes[0].price, rating: 0, reviews: 0,
       rooms: roomTypes.reduce((sum, room) => sum + room.availableUnits, 0), baths: Number(baths) || 0,
       sqft: Number(area) || 0, kind, image: 0, description: description.trim(), amenities,
@@ -290,18 +300,19 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
     };
     setSaving(true);
     try {
-      await onCreateListing?.(nextProperty);
+      if (editingProperty) await onUpdateListing?.(nextProperty);
+      else await onCreateListing?.(nextProperty);
       setCreated(true);
-      Alert.alert('Listing created', `${nextProperty.name} has been added with ${roomTypes.length} room type${roomTypes.length === 1 ? '' : 's'}.`, [{ text: 'View listings', onPress: () => navigate('hostListings') }]);
+      Alert.alert(editingProperty ? 'Listing updated' : 'Listing created', `${nextProperty.name} ${editingProperty ? 'has been updated' : 'has been added'} with ${roomTypes.length} room type${roomTypes.length === 1 ? '' : 's'}.`, [{ text: 'View listings', onPress: () => navigate('hostListings') }]);
     } catch (error) {
       Alert.alert('Unable to create listing', error instanceof Error ? error.message : 'Please check the information and try again.');
     } finally { setSaving(false); }
   };
   return (
     <ScreenShell>
-      <TopBar title="Create new listing" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
+      <TopBar title={editingProperty ? 'Edit listing' : 'Create new listing'} onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
       <AppText size={12} weight="700" style={{ marginBottom: 10, fontFamily: "CeraPro-Medium" }}>Property type</AppText>
-      <View style={styles.filterRow}>{['Apartment', 'Guest house', 'Hostel', 'Hotel'].map((k) => <Chip key={k} label={k} active={kind === k} onPress={() => setKind(k)} />)}</View>
+      <View style={styles.filterRow}>{['Apartment', 'Guest house', 'Hostel', 'Hotel'].map((k) => <Chip key={k} label={k} active={kind === k} onPress={() => { if (!editingProperty) setKind(k); }} />)}</View>{editingProperty ? <AppText size={9} color={theme.colors.muted} style={{ marginTop: -8, marginBottom: 8 }}>Property category is fixed after publication. Contact BookInn support if it must be corrected.</AppText> : null}
       <SectionHeading title="Basic information" style={{ marginTop: 13 }} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
       <InputField label="Property name" icon="home-outline" value={name} onChangeText={setName} placeholder="Property name" style={{fontFamily: 'CeraPro-Medium'}}/>
       <InputField label="Property location" icon="location-outline" value={location} onChangeText={(value) => { setLocation(value); setCoordinates(null); setMapSuggestions([]); }} placeholder="Community, town or landmark" style={{fontFamily: 'CeraPro-Medium'}}/>
@@ -319,8 +330,8 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
       </View>
       <SectionHeading title="Property images" />
       <AppText size={10} color={theme.colors.muted} style={{ marginBottom: 9, fontFamily: 'CeraPro-Medium' }}>These are general photos for the overall property. Room photos are added separately below.</AppText>
-      <Pressable style={styles.uploadBox} onPress={() => choosePhotos('property')}><Ionicons name="cloud-upload-outline" size={29} color={theme.colors.primaryDark} /><AppText size={12} weight="700" style={{ marginTop: 7, fontFamily: 'CeraPro-Medium' }}>Tap to add property images</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Choose up to 8 photos from your device</AppText></Pressable>
-      {imageUris.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 10 }}>{imageUris.map((uri, index) => <View key={`${uri}${index}`}><Image source={{ uri }} style={{ width: 86, height: 78, borderRadius: 10 }} /><Pressable onPress={() => setImageUris((old) => old.filter((_, i) => i !== index))} style={styles.removeImage}><Ionicons name="close" size={12} color="#FFFFFF" /></Pressable></View>)}</ScrollView> : null}
+      <Pressable style={styles.uploadBox} disabled={!!editingProperty} onPress={() => choosePhotos('property')}><Ionicons name="cloud-upload-outline" size={29} color={theme.colors.primaryDark} /><AppText size={12} weight="700" style={{ marginTop: 7, fontFamily: 'CeraPro-Medium' }}>{editingProperty ? 'Existing property photos are preserved' : 'Tap to add property images'}</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{editingProperty ? 'General photo replacement is not available in this edit form.' : 'Choose up to 8 photos from your device'}</AppText></Pressable>
+      {imageUris.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 10 }}>{imageUris.map((uri, index) => <View key={`${uri}${index}`}><Image source={{ uri }} style={{ width: 86, height: 78, borderRadius: 10 }} />{!editingProperty ? <Pressable onPress={() => setImageUris((old) => old.filter((_, i) => i !== index))} style={styles.removeImage}><Ionicons name="close" size={12} color="#FFFFFF" /></Pressable> : null}</View>)}</ScrollView> : null}
       <SectionHeading title="Description" titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
       <View style={styles.descriptionBox}><TextInput value={description} onChangeText={setDescription} placeholder="Describe the property and its surroundings..." placeholderTextColor={theme.colors.muted} multiline textAlignVertical="top" style={{ minHeight: 100, fontSize: 13, color: theme.colors.ink, fontFamily: 'CeraPro-Medium' }} /></View>
       <SectionHeading title="Property amenities" titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
@@ -328,7 +339,7 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
 
       <View style={styles.roomSectionHeading}><View style={{ flex: 1 }}><AppText size={16} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>Room types / units</AppText><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Create each bookable room, suite or unit with its own price and quantity.</AppText></View><View style={styles.roomCountPill}><AppText size={10} weight="800" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>{roomTypes.length} added</AppText></View></View>
       <SurfaceCard style={{ padding: 12, marginBottom: 12 }}>
-        <AppText size={13} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>Add a room or unit type</AppText>
+        <AppText size={13} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{editingRoomId ? 'Edit room or unit type' : 'Add a room or unit type'}</AppText>
         <InputField label="Room / unit type name" icon="bed-outline" value={roomDraft.name} onChangeText={(value) => setRoomDraft((old) => ({ ...old, name: value }))} placeholder="e.g. 2-in-1 shared room, Deluxe suite" style={{fontFamily: 'CeraPro-Medium'}}/>
         <View style={styles.roomFieldRow}>
           <View style={{ flex: 1 }}><InputField label="Maximum occupants" value={roomDraft.capacity} onChangeText={(value) => setRoomDraft((old) => ({ ...old, capacity: value }))} placeholder="Leave blank if not applicable" keyboardType="number-pad" style={{fontFamily: 'CeraPro-Medium'}}/></View>
@@ -346,16 +357,17 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, current
         <AppText size={10} weight="700" style={{ marginBottom: 8, fontFamily: 'CeraPro-Medium' }}>Room images</AppText>
         <Pressable style={styles.roomPhotoButton} onPress={() => choosePhotos('room')}><Ionicons name="images-outline" size={19} color={theme.colors.primaryDark} /><AppText size={11} weight="700" color={theme.colors.primaryDark} style={{fontFamily: 'CeraPro-Medium'}}>Add photos for this room type</AppText></Pressable>
         {roomDraft.photos.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 9 }}>{roomDraft.photos.map((uri, index) => <View key={`${uri}-${index}`}><Image source={{ uri }} style={{ width: 76, height: 68, borderRadius: 9 }} /><Pressable onPress={() => setRoomDraft((old) => ({ ...old, photos: old.photos.filter((_, i) => i !== index) }))} style={styles.removeImage}><Ionicons name="close" size={12} color="#FFFFFF" /></Pressable></View>)}</ScrollView> : <AppText size={9} color={theme.colors.muted} style={{ marginTop: 5, fontFamily: 'CeraPro-Medim' }}>Room images are optional, but they help guests compare the available options.</AppText>}
-        <PrimaryButton title="Add room type" icon={<Ionicons name="add" size={17} color="#FFFFFF" />} onPress={addRoomType} style={{ marginTop: 15 }} />
+        <PrimaryButton title={editingRoomId ? 'Update room type' : 'Add room type'} icon={<Ionicons name={editingRoomId ? 'checkmark' : 'add'} size={17} color="#FFFFFF" />} onPress={addRoomType} style={{ marginTop: 15 }} />
+        {editingRoomId ? <PrimaryButton title="Cancel room edit" secondary onPress={() => { setRoomDraft(emptyRoomDraft()); setEditingRoomId(null); }} style={{ marginTop: 8 }} /> : null}
       </SurfaceCard>
       {roomTypes.map((room) => <SurfaceCard key={room.id} style={{ padding: 11, marginBottom: 9 }}>
-        <View style={styles.roomSavedHeader}><View style={{ flex: 1 }}><AppText size={12} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{room.name}</AppText><AppText size={9} color={theme.colors.muted}>{room.capacity ? `Up to ${room.capacity} guests` : 'Occupancy not specified'} · {room.availableUnits} available</AppText></View><Pressable onPress={() => setRoomTypes((old) => old.filter((item) => item.id !== room.id))} hitSlop={8}><Ionicons name="trash-outline" size={18} color={theme.colors.danger} /></Pressable></View>
+        <View style={styles.roomSavedHeader}><View style={{ flex: 1 }}><AppText size={12} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{room.name}</AppText><AppText size={9} color={theme.colors.muted}>{room.capacity ? `Up to ${room.capacity} guests` : 'Occupancy not specified'} · {room.availableUnits} available</AppText></View><Pressable onPress={() => { setRoomDraft({ name: room.name, description: room.description, capacity: room.capacity ? String(room.capacity) : '', price: String(room.price), pricePeriod: room.pricePeriod, availableUnits: String(room.availableUnits), amenities: [...room.amenities], photos: [...room.photos] }); setEditingRoomId(room.id); }} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Edit ${room.name}`} style={{ padding: 5 }}><Ionicons name="create-outline" size={18} color={theme.colors.primaryDark} /></Pressable><Pressable onPress={() => { if (editingRoomId === room.id) { setRoomDraft(emptyRoomDraft()); setEditingRoomId(null); } setRoomTypes((old) => old.filter((item) => item.id !== room.id)); }} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Remove ${room.name}`} style={{ padding: 5 }}><Ionicons name="trash-outline" size={18} color={theme.colors.danger} /></Pressable></View>
         <AppText size={13} weight="800" color={theme.colors.primaryDark} style={{ marginTop: 7, fontFamily: 'CeraPro-Medium' }}>₵{room.price.toLocaleString()} / {room.pricePeriod === 'year' ? 'year' : 'night'}</AppText>
         <AppText size={10} color={theme.colors.muted} style={{ marginTop: 3, fontFamily: 'CeraPro-Medium' }}>{room.amenities.length ? room.amenities.join(' · ') : 'No room amenities selected'}</AppText>
         {room.photos.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, marginTop: 9 }}>{room.photos.map((uri, index) => <Image key={`${uri}-${index}`} source={{ uri }} style={{ width: 72, height: 60, borderRadius: 8 }} />)}</ScrollView> : null}
       </SurfaceCard>)}
       {created ? <AppText size={12} color={theme.colors.primaryDark} style={{ marginVertical: 10, fontFamily: 'CeraPro-Medium' }}>Listing saved locally for this demo.</AppText> : null}
-      <PrimaryButton title="Create new listing" onPress={submitListing} style={{ marginTop: 12, marginBottom: 25 }} />
+      <PrimaryButton title={saving ? 'Saving...' : editingProperty ? 'Save listing changes' : 'Create new listing'} loading={saving} onPress={submitListing} style={{ marginTop: 12, marginBottom: 25 }} />
     </ScreenShell>
   );
 }
@@ -447,7 +459,7 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
 }
 
 export function AdminUsersScreen({ goBack }: HostProps) {
-  const [users, setUsers] = useState([
+  const [users, setUsers] = useState<any[]>(isBackendMode() ? [] : [
     { name: 'Benedict A.', email: 'benedict@example.com', role: 'Guest', active: true },
     { name: 'Vindex Xell', email: 'vindex@example.com', role: 'Host', active: true },
     { name: 'Ama Mensah', email: 'ama@example.com', role: 'Guest', active: true },
@@ -506,7 +518,7 @@ export function AdminBookingsScreen({ goBack }: HostProps) {
     { code: 'BK-2026-000041', property: 'Sena Hotel', guest: 'Louise Vuitton', status: 'Pending', amount: '₵1,525' },
     { code: 'BK-2026-000040', property: 'Palm Court Suites', guest: 'John Doe', status: 'Completed', amount: '₵2,065' },
   ];
-  const rows = remoteRows ? remoteRows.map((item) => ({ code: item.booking_reference, property: item.property_name, guest: item.guest_name, status: item.status, amount: `₵${Number(item.total_amount).toLocaleString()}` })) : demoRows;
+  const rows = isBackendMode() ? (remoteRows || []).map((item) => ({ code: item.booking_reference, property: item.property_name, guest: item.guest_name, status: item.status, amount: `₵${Number(item.total_amount).toLocaleString()}` })) : demoRows;
   return (
     <ScreenShell bottom>
       <TopBar title="All bookings" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
@@ -529,6 +541,9 @@ export function HostInsightsScreen({ goBack, availableProperties, hostAvailableP
   const [listingId, setListingId] = useState(hostListings[0]?.id ?? '');
   const [period, setPeriod] = useState('Monthly');
   const [liveAnalytics, setLiveAnalytics] = useState<any>(null);
+  useEffect(() => {
+    if (!listingId && hostListings[0]?.id) setListingId(hostListings[0].id);
+  }, [listingId, hostListings]);
   useEffect(() => { if (!isBackendMode() || !listingId) return; void bookinnApi.host.analytics({ propertyId: listingId, period: period === 'Weekly' ? 'week' : 'month' }).then(setLiveAnalytics).catch((error) => console.warn('[BookInn] Listing analytics unavailable:', error.message)); }, [listingId, period]);
   const selectedListing = hostListings.find((p) => p.id === listingId) ?? hostListings[0];
   if (!selectedListing) return <ScreenShell bottom><TopBar title="Insights" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}}/><View style={styles.emptyAnalytics}><Ionicons name="analytics-outline" size={35} color={theme.colors.muted} /><AppText size={15} weight="800" style={{ marginTop: 12 }}>No listing analytics yet</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 5 }}>Create your first property listing to start seeing bookings, occupancy and revenue insights.</AppText></View></ScreenShell>;
@@ -539,17 +554,17 @@ export function HostInsightsScreen({ goBack, availableProperties, hostAvailableP
     { id: 'BK-2026-000028', propertyId: 'BK-002', guest: 'John Doe', booked: 'Feb 05, 2026', checkIn: 'Feb 08, 2026', checkOut: 'Feb 10, 2026', status: 'Completed', amount: 1025 },
     { id: 'BK-2026-000025', propertyId: 'BK-003', guest: 'Martha O.', booked: 'Jan 25, 2026', checkIn: 'Feb 02, 2026', checkOut: 'Feb 05, 2026', status: 'Cancelled', amount: 2065 },
   ].filter((row) => row.propertyId === listingId);
-  const bookingRows: Array<{ id: string; guest: string; booked: string; checkIn: string; checkOut: string; status: string; amount: number }> = liveAnalytics ? (liveAnalytics.bookings || []).map((row: any) => ({ id: row.booking_reference, guest: row.guest_name, booked: new Date(row.booked_at).toLocaleDateString(), checkIn: new Date(row.check_in).toLocaleDateString(), checkOut: new Date(row.check_out).toLocaleDateString(), status: String(row.status).replaceAll('_', ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase()), amount: Number(row.total_amount) })) : demoRows;
+  const bookingRows: Array<{ id: string; guest: string; booked: string; checkIn: string; checkOut: string; status: string; amount: number }> = liveAnalytics ? (liveAnalytics.bookings || []).map((row: any) => ({ id: row.booking_reference, guest: row.guest_name, booked: new Date(row.booked_at).toLocaleDateString(), checkIn: new Date(row.check_in).toLocaleDateString(), checkOut: new Date(row.check_out).toLocaleDateString(), status: String(row.status).replaceAll('_', ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase()), amount: Number(row.total_amount) })) : (isBackendMode() ? [] : demoRows);
   const liveProperty = liveAnalytics?.properties?.[0];
-  const revenue = liveProperty ? Number(liveProperty.gross_revenue || 0) : bookingRows.filter((row) => row.status !== 'Cancelled').reduce((total, row) => total + row.amount, 0);
+  const revenue = isBackendMode() ? Number(liveProperty?.gross_revenue || 0) : (liveProperty ? Number(liveProperty.gross_revenue || 0) : bookingRows.filter((row) => row.status !== 'Cancelled').reduce((total, row) => total + row.amount, 0));
   const confirmed = bookingRows.filter((row) => row.status === 'Confirmed' || row.status === 'Checked In').length;
   const completed = bookingRows.filter((row) => row.status === 'Completed').length;
   const cancelled = bookingRows.filter((row) => row.status === 'Cancelled').length;
   const liveTimeline = liveAnalytics?.timeline || [];
   const timelineValues = liveTimeline.map((item: any) => Number(item.gross_revenue || 0));
   const timelineMax = Math.max(1, ...timelineValues);
-  const bars = liveTimeline.length ? timelineValues.map((value: number) => Math.max(6, Math.round(value / timelineMax * 100))) : period === 'Monthly' ? [34, 58, 42, 76, 92, 68] : [42, 35, 64, 80, 72, 96];
-  const timelineLabels = liveTimeline.length ? liveTimeline.map((item: any) => item.label) : (period === 'Monthly' ? ['Jan','Feb','Mar','Apr','May','Jun'] : ['Week 1','2','3','4','5','6']);
+  const bars = liveTimeline.length ? timelineValues.map((value: number) => Math.max(6, Math.round(value / timelineMax * 100))) : isBackendMode() ? [0, 0, 0, 0, 0, 0] : period === 'Monthly' ? [34, 58, 42, 76, 92, 68] : [42, 35, 64, 80, 72, 96];
+  const timelineLabels = liveTimeline.length ? liveTimeline.map((item: any) => item.label) : isBackendMode() ? [] : (period === 'Monthly' ? ['Jan','Feb','Mar','Apr','May','Jun'] : ['Week 1','2','3','4','5','6']);
   return (
     <ScreenShell bottom>
       <TopBar title="Insights" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}} />
@@ -586,7 +601,7 @@ export function HostInsightsScreen({ goBack, availableProperties, hostAvailableP
   );
 }
 
-export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.demo', navigate, currentRole, onSetRole }: HostProps) {
+export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.demo', navigate, currentRole, onSetRole, onSignOut }: HostProps) {
   const [name, setName] = useState(userName);
   const [phone, setPhone] = useState('+233 24 000 0000');
   const [emailCodeStep, setEmailCodeStep] = useState<'idle' | 'code' | 'password'>('idle');
@@ -660,7 +675,7 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
         setSavedMomo({ network: momoNetwork, name: momoName.trim(), last4: result.account.account_number_last4 });
         const refreshed = await bookinnApi.host.payoutAccounts(); setPayoutAccounts(refreshed.accounts || []);
       } else setSavedMomo({ network: momoNetwork, name: momoName.trim(), last4: momoNumber.replace(/\D/g, '').slice(-4) });
-      Alert.alert('Payout preference saved', isBackendMode() ? 'Your Mobile Money account has been securely registered with the payout provider.' : 'Your Mobile Money payout details have been saved locally for this demo.');
+      Alert.alert('Payout preference saved', isBackendMode() ? 'Your Mobile Money preference has been saved to BookInn. Actual transfers are disabled in the current free setup.' : 'Your Mobile Money payout details have been saved locally for this demo.');
       setMomoNumber('');
     } catch (error) { Alert.alert('Unable to save payout account', error instanceof Error ? error.message : 'Please try again.'); }
     finally { setBusy(false); }
@@ -697,7 +712,7 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
       </SurfaceCard>
       <SectionHeading title="Preferences" titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
       <SurfaceCard style={{ paddingHorizontal: 12 }}>{['Booking notifications', 'New message alerts', 'Payout updates'].map((label) => <View key={label} style={styles.profilePreference}><AppText size={11} weight="600" style={{ flex: 1 }}>{label}</AppText><Ionicons name="toggle" size={27} color={theme.colors.primary} /></View>)}</SurfaceCard>
-      <PrimaryButton title="Switch to guest experience" secondary onPress={() => { onSetRole?.('guest'); navigate('home'); }} style={{ marginTop: 14 }} />
+      <PrimaryButton title="Sign out" outline onPress={() => { if (onSignOut) void onSignOut(); else navigate('signin'); }} style={{ marginTop: 14 }} />
       <PageFooterSpace />
     </ScreenShell>
   );
