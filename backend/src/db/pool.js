@@ -26,17 +26,25 @@ function buildSslConfig() {
   };
 }
 
+// Supabase's shared pooler can close idle TCP sessions. Keep the pool small,
+// use TCP keep-alives, and discard clients that report a socket error.
+const requestedPoolMax = Number(env.dbPoolMax) || 3;
 const pool = new Pool({
   connectionString: env.databaseUrl,
-  max: env.dbPoolMax,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 8_000,
+  max: Math.max(1, Math.min(requestedPoolMax, 5)),
+  idleTimeoutMillis: 15_000,
+  connectionTimeoutMillis: 15_000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
   ssl: buildSslConfig(),
   application_name: 'bookinn-api',
 });
 
+// pg-pool emits this for unexpected errors on idle clients. Keep the
+// listener installed so a stale Supabase socket cannot become an unhandled
+// EventEmitter 'error' and terminate the Express process.
 pool.on('error', (error) => {
-  console.error('[db] Unexpected idle-client error:', error.message);
+  console.error('[db] Idle PostgreSQL client was dropped:', error.code || error.message);
 });
 
 async function query(text, params) {
@@ -45,16 +53,43 @@ async function query(text, params) {
 
 async function withTransaction(work) {
   const client = await pool.connect();
+  let transactionStarted = false;
+  let connectionError = null;
+
+  // Also observe a checked-out client. A connection reset during a
+  // transaction must reject the current operation and discard that client.
+  const onClientError = (error) => {
+    connectionError = error;
+    console.error('[db] Checked-out PostgreSQL client failed:', error.code || error.message);
+  };
+  client.on('error', onClientError);
+
   try {
     await client.query('BEGIN');
+    transactionStarted = true;
+
     const result = await work(client);
+
     await client.query('COMMIT');
+    transactionStarted = false;
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    // Do not attempt ROLLBACK on a socket that has already been reset.
+    if (transactionStarted && !connectionError) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        connectionError = rollbackError;
+        console.error('[db] Transaction rollback failed; discarding client:', rollbackError.code || rollbackError.message);
+      }
+    }
     throw error;
   } finally {
-    client.release();
+    client.removeListener('error', onClientError);
+    // Passing an error tells pg-pool not to return a damaged client to the
+    // idle pool. A later request can establish a fresh database connection.
+    if (connectionError) client.release(connectionError);
+    else client.release();
   }
 }
 
