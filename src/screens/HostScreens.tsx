@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   ActivityIndicator,
   Animated,
   KeyboardAvoidingView,
@@ -22,6 +21,7 @@ import { properties } from '../data';
 import type { HostApplication, HostApplicationStatus, Property, RoomPricePeriod, RoomType, ScreenName, UserRole } from '../types';
 import { ApiClientError, bookinnApi, isBackendMode } from '../services/api';
 import { userFacingError } from '../errorMessages';
+import { showAppToast } from '../services/toast';
 import {
   AppText,
   Chip,
@@ -67,7 +67,7 @@ export function HostDashboardScreen({ navigate, currentRole, userName, hostAppli
   const isAdmin = currentRole === 'admin';
   const [period, setPeriod] = useState('Monthly');
   const [hostOverview, setHostOverview] = useState<any>(null);
-  useEffect(() => { if (!isAdmin && isBackendMode()) void bookinnApi.host.overview(period === 'Weekly' ? 'week' : 'month').then((result: any) => setHostOverview(result.overview)).catch((error) => console.warn('[BookInn] Host overview unavailable:', error.message)); }, [isAdmin, period]);
+  useEffect(() => { if (!isAdmin && isBackendMode()) void bookinnApi.host.overview(period === 'Weekly' ? 'week' : 'month').then((result: any) => setHostOverview(result.overview)).catch((error) => { showAppToast({ title: 'Dashboard update unavailable', message: userFacingError(error, 'We could not refresh your dashboard. Please try again.'), kind: 'error' }); if (__DEV__) console.warn('[BookInn] Host overview unavailable:', error); }); }, [isAdmin, period]);
   const timeline = hostOverview?.timeline || [];
   const timelineMax = Math.max(1, ...timeline.map((item: any) => Number(item.gross_revenue || 0)));
   const chartBars = timeline.length ? timeline.map((item: any) => Math.max(7, Math.round(Number(item.gross_revenue || 0) / timelineMax * 100))) : isBackendMode() ? [0, 0, 0, 0, 0, 0] : [38, 56, 43, 72, 54, 85, 68, 96, 77, 89, 72, 100];
@@ -146,7 +146,7 @@ export function HostDashboardScreen({ navigate, currentRole, userName, hostAppli
 
 export function AdminPlatformDashboardScreen({ navigate, userName, hostApplications = [], availableProperties = properties }: { navigate: (screen: ScreenName) => void; userName: string; hostApplications?: HostApplication[]; availableProperties?: Property[] }) {
   const [platformOverview, setPlatformOverview] = useState<any>(null);
-  useEffect(() => { if (isBackendMode()) void bookinnApi.admin.overview().then((result: any) => setPlatformOverview(result.overview)).catch((error) => console.warn('[BookInn] Platform overview unavailable:', error.message)); }, []);
+  useEffect(() => { if (isBackendMode()) void bookinnApi.admin.overview().then((result: any) => setPlatformOverview(result.overview)).catch((error) => { showAppToast({ title: 'Admin overview unavailable', message: userFacingError(error, 'We could not refresh the administrator overview.'), kind: 'error' }); if (__DEV__) console.warn('[BookInn] Platform overview unavailable:', error); }); }, []);
   const metrics = platformOverview;
   const monthlyRows = metrics?.monthly || [];
   const latestMonth = monthlyRows[monthlyRows.length - 1];
@@ -242,15 +242,15 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, onUpdat
   const [saving, setSaving] = useState(false);
   const amenityOptions = ['High speed internet', 'Air conditioning', 'Security', 'Kitchen', 'Power backup'];
   const searchMapLocations = async () => {
-    if (location.trim().length < 3) { Alert.alert('Enter a location', 'Enter at least three characters before searching.'); return; }
-    if (!isBackendMode()) { Alert.alert('Connect the backend', 'OpenStreetMap location search is available when BookInn is connected to the backend. You can still enter the address manually.'); return; }
+    if (location.trim().length < 3) { showAppToast({ title: 'Enter a location', message: 'Enter at least three characters before searching.', kind: 'warning' }); return; }
+    if (!isBackendMode()) { showAppToast({ title: 'Location search unavailable', message: 'OpenStreetMap location search is available when BookInn is connected to the backend. You can still enter the address manually.', kind: 'info' }); return; }
     setSearchingMap(true);
     try {
       const result = await bookinnApi.integrations.mapSearch(location.trim());
       setMapSuggestions(result.results || []);
-      if (!(result.results || []).length) Alert.alert('No location found', 'Try a nearby town, community, landmark or street name.');
+      if (!(result.results || []).length) showAppToast({ title: 'No location found', message: 'Try a nearby town, community, landmark or street name.', kind: 'info' });
     } catch (error) {
-      Alert.alert('Location search unavailable', userFacingError(error, 'We could not search that location. Please try again later.'));
+      showAppToast({ title: 'Location search unavailable', message: userFacingError(error, 'We could not search that location. Please try again later.'), kind: 'error' });
     } finally { setSearchingMap(false); }
   };
   const chooseMapSuggestion = (suggestion: any) => {
@@ -265,9 +265,9 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, onUpdat
   const toggleRoomAmenity = (value: string) => setRoomDraft((old) => ({ ...old, amenities: old.amenities.includes(value) ? old.amenities.filter((v) => v !== value) : [...old.amenities, value] }));
   const choosePhotos = async (target: 'property' | 'room') => {
     const remaining = target === 'property' ? 8 - imageUris.length : 6 - roomDraft.photos.length;
-    if (remaining <= 0) { Alert.alert('Photo limit reached', target === 'property' ? 'A property can have up to 8 general photos.' : 'Each room type can have up to 6 photos.'); return; }
+    if (remaining <= 0) { showAppToast({ title: 'Photo limit reached', message: target === 'property' ? 'A property can have up to 8 general photos.' : 'Each room type can have up to 6 photos.', kind: 'warning' }); return; }
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) { Alert.alert('Permission needed', 'Allow BookInn to access photos so you can add property images.'); return; }
+    if (!permission.granted) { showAppToast({ title: 'Photo permission needed', message: 'Allow BookInn to access photos so you can add property images.', kind: 'warning' }); return; }
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: remaining, quality: 0.8 });
     if (result.canceled) return;
     const selected = result.assets.map((asset) => asset.uri);
@@ -279,7 +279,7 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, onUpdat
     const units = Number(roomDraft.availableUnits);
     const capacity = roomDraft.capacity.trim() ? Number(roomDraft.capacity) : undefined;
     if (!roomDraft.name.trim() || !Number.isFinite(price) || price <= 0 || !Number.isInteger(units) || units < 1 || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1))) {
-      Alert.alert('Complete room details', 'Enter a room name, a valid price, at least one available unit and a valid occupancy limit (or leave occupancy blank).');
+      showAppToast({ title: 'Complete room details', message: 'Enter a room name, a valid price, at least one available unit and a valid occupancy limit (or leave occupancy blank).', kind: 'warning' });
       return;
     }
     const newRoom: RoomType = {
@@ -295,9 +295,9 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, onUpdat
     setEditingRoomId(null);
   };
   const submitListing = async () => {
-    if (!name.trim() || !location.trim()) { Alert.alert('Property details required', 'Enter the property name and location before creating the listing.'); return; }
-    if (!roomTypes.length) { Alert.alert('Add a room or unit type', 'Add at least one room type with its own price and available quantity before creating the property.'); return; }
-    if (!editingProperty && imageUris.length === 0) { Alert.alert('Add property photos', 'Add at least one general property photo. Room-specific photos do not replace the overall property cover image.'); return; }
+    if (!name.trim() || !location.trim()) { showAppToast({ title: 'Property details required', message: 'Enter the property name and location before creating the listing.', kind: 'warning' }); return; }
+    if (!roomTypes.length) { showAppToast({ title: 'Add a room or unit type', message: 'Add at least one room type with its own price and available quantity before creating the property.', kind: 'warning' }); return; }
+    if (!editingProperty && imageUris.length === 0) { showAppToast({ title: 'Add property photos', message: 'Add at least one general property photo. Room-specific photos do not replace the overall property cover image.', kind: 'warning' }); return; }
     const nextProperty: Property = {
       id: editingProperty?.id ?? `BK-${Date.now()}`, name: name.trim(), area: location.trim(), location: mapAddress.trim() || location.trim(),
       price: roomTypes[0].price, rating: 0, reviews: 0,
@@ -311,9 +311,9 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, onUpdat
       if (editingProperty) await onUpdateListing?.(nextProperty);
       else await onCreateListing?.(nextProperty);
       setCreated(true);
-      Alert.alert(editingProperty ? 'Listing updated' : 'Listing created', `${nextProperty.name} ${editingProperty ? 'has been updated' : 'has been added'} with ${roomTypes.length} room type${roomTypes.length === 1 ? '' : 's'}.`, [{ text: 'View listings', onPress: () => navigate('hostListings') }]);
+      showAppToast({ title: editingProperty ? 'Listing updated' : 'Listing created', message: `${nextProperty.name} ${editingProperty ? 'has been updated' : 'has been added'} with ${roomTypes.length} room type${roomTypes.length === 1 ? '' : 's'}. Tap to view your listings.`, kind: 'success', durationMs: 5200, onPress: () => navigate('hostListings') });
     } catch (error) {
-      Alert.alert('Unable to create listing', userFacingError(error, 'We could not save your listing. Please check the information and try again.'));
+      showAppToast({ title: 'Unable to save listing', message: userFacingError(error, 'We could not save your listing. Please check the information and try again.'), kind: 'error' });
     } finally { setSaving(false); }
   };
   return (
@@ -433,6 +433,16 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId, i
   const messageScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
   const hasBottomTabs = currentRole === 'host' || currentRole === 'admin';
   const hasRemoteAccount = Boolean(currentUserId && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(currentUserId));
+  const notifyMessageFailure = (message: string, needsSignIn = false) => {
+    setRemoteError(message);
+    showAppToast({
+      title: needsSignIn ? 'Sign-in required' : 'Messages unavailable',
+      message,
+      kind: needsSignIn ? 'warning' : 'error',
+      onPress: needsSignIn ? () => navigate('signin') : undefined,
+    });
+  };
+
   const contacts = [
     { id: 'louise-booking', name: 'Louise Vuitton', msg: 'How much do you charge per night?', time: '12:21pm', initial: 'L', tint: '#FFD56C' },
     { id: 'louise-availability', name: 'Louise Vuitton', msg: 'Is the apartment available this weekend?', time: '12:21pm', initial: 'L', tint: '#E6C96A' },
@@ -446,7 +456,7 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId, i
     if (!isBackendMode()) return;
     if (!hasRemoteAccount) {
       setRequiresSignIn(true);
-      setRemoteError('Sign in to your BookInn account to view your messages.');
+      notifyMessageFailure('Please sign in to your BookInn account to view your messages.', true);
       setConversations([]);
       return;
     }
@@ -460,9 +470,9 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId, i
     } catch (error) {
       const needsAuth = error instanceof ApiClientError && error.status === 401;
       setRequiresSignIn(needsAuth);
-      setRemoteError(needsAuth
-        ? 'Your session needs attention. Sign in again to continue.'
-        : userFacingError(error, 'We could not load your conversations. Pull down to try again.'));
+      notifyMessageFailure(needsAuth
+        ? 'Your session needs attention. Tap this message to sign in again.'
+        : userFacingError(error, 'We could not load your conversations. Pull down to try again.'), needsAuth);
     } finally {
       setLoadingInbox(false);
       setRefreshing(false);
@@ -488,9 +498,9 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId, i
     } catch (error) {
       const needsAuth = error instanceof ApiClientError && error.status === 401;
       setRequiresSignIn(needsAuth);
-      setRemoteError(needsAuth
-        ? 'Your session needs attention. Sign in again to view this conversation.'
-        : userFacingError(error, 'This conversation could not be loaded. Please try again.'));
+      notifyMessageFailure(needsAuth
+        ? 'Your session needs attention. Tap this message to sign in again.'
+        : userFacingError(error, 'This conversation could not be loaded. Please try again.'), needsAuth);
     } finally {
       setLoadingMessages(false);
     }
@@ -539,9 +549,9 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId, i
       setMessage(body);
       const needsAuth = error instanceof ApiClientError && error.status === 401;
       setRequiresSignIn(needsAuth);
-      setRemoteError(needsAuth
-        ? 'Your session needs attention. Sign in again to send this message.'
-        : userFacingError(error, 'Your message could not be sent. Please try again.'));
+      notifyMessageFailure(needsAuth
+        ? 'Your session needs attention. Tap this message to sign in again.'
+        : userFacingError(error, 'Your message could not be sent. Please try again.'), needsAuth);
     } finally {
       setSending(false);
     }
@@ -590,10 +600,7 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId, i
               {sent.map((body, index) => <AnimatedChatBubble key={`${index}-${body}`} item={{ id: `demo-${index}`, sender_id: currentUserId || 'me', body, created_at: new Date().toISOString() }} mine />)}
             </>}
             {loadingMessages && !messages.length ? <View style={{ gap: 10, paddingVertical: 8 }}><MessageRowSkeleton /><MessageRowSkeleton /></View> : null}
-            {remoteError ? <SurfaceCard style={{ padding: 13, gap: 9 }}>
-              <AppText size={11} color={theme.colors.danger}>{remoteError}</AppText>
-              <PrimaryButton title={requiresSignIn ? 'Sign in' : 'Try again'} secondary onPress={() => requiresSignIn ? navigate('signin') : void retrySelectedConversation()} style={{ minHeight: 40 }} />
-            </SurfaceCard> : null}
+            {remoteError && !messages.length && !requiresSignIn ? <Pressable onPress={() => void retrySelectedConversation()} style={{ alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 16 }}><AppText size={10} weight="700" color={theme.colors.primaryDark}>Retry loading messages</AppText></Pressable> : null}
           </ScrollView>
           <View style={styles.chatComposer}>
             <TextInput
@@ -647,14 +654,10 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId, i
             </View>
           </Pressable>
         ))}
-        {remoteError ? <SurfaceCard style={{ padding: 14, marginTop: 12, gap: 10 }}>
-          <AppText size={11} color={theme.colors.danger}>{remoteError}</AppText>
-          <PrimaryButton title={requiresSignIn ? 'Sign in' : 'Try again'} secondary onPress={() => requiresSignIn ? navigate('signin') : void loadConversations()} />
-        </SurfaceCard> : null}
-        {!displayContacts.length && !loadingInbox && !remoteError ? <SurfaceCard style={{ padding: 20, marginTop: 12, alignItems: 'center', gap: 8 }}>
+        {!displayContacts.length && !loadingInbox ? <SurfaceCard style={{ padding: 20, marginTop: 12, alignItems: 'center', gap: 8 }}>
           <View style={styles.messageEmptyIcon}><Ionicons name="chatbubbles-outline" size={25} color={theme.colors.primaryDark} /></View>
           <AppText size={13} weight="700">Your conversations will appear here</AppText>
-          <AppText size={10} color={theme.colors.muted} center>No messages yet. Contact a property host to start a conversation.</AppText>
+          <AppText size={10} color={theme.colors.muted} center>{remoteError ? 'Pull down to refresh your inbox and try again.' : 'No messages yet. Contact a property host to start a conversation.'}</AppText>
         </SurfaceCard> : null}
       </ScrollView>
     </ScreenShell>
@@ -668,7 +671,7 @@ export function AdminUsersScreen({ goBack }: HostProps) {
     { name: 'Ama Mensah', email: 'ama@example.com', role: 'Guest', active: true },
     { name: 'BookInn Support', email: 'support@bookinn.demo', role: 'Admin', active: true },
   ]);
-  useEffect(() => { if (!isBackendMode()) return; void bookinnApi.admin.users().then((result: any) => setUsers((result.users || []).map((user: any) => ({ name: user.full_name, email: user.email, role: user.role[0].toUpperCase() + user.role.slice(1), active: user.account_state === 'active', id: user.id })))).catch((error) => console.warn('[BookInn] Admin users unavailable:', error.message)); }, []);
+  useEffect(() => { if (!isBackendMode()) return; void bookinnApi.admin.users().then((result: any) => setUsers((result.users || []).map((user: any) => ({ name: user.full_name, email: user.email, role: user.role[0].toUpperCase() + user.role.slice(1), active: user.account_state === 'active', id: user.id })))).catch((error) => { showAppToast({ title: 'Users could not be loaded', message: userFacingError(error, 'We could not load the account directory. Please try again.'), kind: 'error' }); if (__DEV__) console.warn('[BookInn] Admin users unavailable:', error); }); }, []);
   return (
     <ScreenShell bottom>
       <TopBar title="Users & roles" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}} />
@@ -676,7 +679,7 @@ export function AdminUsersScreen({ goBack }: HostProps) {
       {users.map((user, index) => <SurfaceCard key={user.email} style={{ marginBottom: 10, padding: 12 }}>
         <View style={styles.adminUserRow}><View style={styles.userCircle}><AppText size={13} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{user.name.slice(0, 1)}</AppText></View><View style={{ flex: 1 }}><AppText size={13} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{user.name}</AppText><AppText size={10} color={theme.colors.muted}>{user.email}</AppText></View><View style={[styles.roleBadge, { backgroundColor: user.role === 'Admin' ? '#FFF2D2' : user.role === 'Host' ? '#EEF2FF' : theme.colors.primaryPale }]}><AppText size={9} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{user.role}</AppText></View></View>
         <Divider />
-        <View style={styles.adminUserFoot}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Account access</AppText><Pressable onPress={() => { const nextState = user.active ? 'suspended' : 'active'; if (isBackendMode() && (user as any).id) void bookinnApi.admin.setUserState((user as any).id, nextState).then(() => setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u))).catch((error) => Alert.alert('Unable to update account', userFacingError(error, 'We could not update this account. Please try again.'))); else setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u)); }} style={[styles.fakeSwitch, user.active && styles.fakeSwitchOn]}><View style={[styles.fakeSwitchKnob, user.active && styles.fakeSwitchKnobOn]} /></Pressable><AppText size={10} weight="700" color={user.active ? theme.colors.primaryDark : theme.colors.danger} style={{fontFamily: 'CeraPro-Medium'}}>{user.active ? 'Active' : 'Suspended'}</AppText></View>
+        <View style={styles.adminUserFoot}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Account access</AppText><Pressable onPress={() => { const nextState = user.active ? 'suspended' : 'active'; if (isBackendMode() && (user as any).id) void bookinnApi.admin.setUserState((user as any).id, nextState).then(() => setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u))).then(() => showAppToast({ title: nextState === 'active' ? 'Account activated' : 'Account suspended', message: nextState === 'active' ? 'The account can now access BookInn.' : 'The account has been suspended.', kind: 'success' })).catch((error) => showAppToast({ title: 'Unable to update account', message: userFacingError(error, 'We could not update this account. Please try again.'), kind: 'error' })); else setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u)); }} style={[styles.fakeSwitch, user.active && styles.fakeSwitchOn]}><View style={[styles.fakeSwitchKnob, user.active && styles.fakeSwitchKnobOn]} /></Pressable><AppText size={10} weight="700" color={user.active ? theme.colors.primaryDark : theme.colors.danger} style={{fontFamily: 'CeraPro-Medium'}}>{user.active ? 'Active' : 'Suspended'}</AppText></View>
       </SurfaceCard>)}
       <AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Production role changes and account suspension must be verified and enforced by the backend.</AppText>
       <PageFooterSpace />
@@ -692,8 +695,8 @@ export function AdminApprovalsScreen({ goBack, hostApplications = [], onResolveH
     setProcessingId(id);
     try {
       await onResolveHostApplication?.(id, status);
-      Alert.alert(status === 'Approved' ? 'Host application approved' : 'Application rejected', status === 'Approved' ? 'The applicant has been approved. If they did not already have an account, an activation email will be sent.' : 'The applicant has been marked as rejected.');
-    } catch (error) { Alert.alert('Unable to update application', userFacingError(error, 'We could not update this application. Please try again.')); }
+      showAppToast({ title: status === 'Approved' ? 'Host application approved' : 'Application rejected', message: status === 'Approved' ? 'The applicant has been approved. If they did not already have an account, an activation email will be sent.' : 'The applicant has been marked as rejected.', kind: status === 'Approved' ? 'success' : 'info' });
+    } catch (error) { showAppToast({ title: 'Unable to update application', message: userFacingError(error, 'We could not update this application. Please try again.'), kind: 'error' }); }
     finally { setProcessingId(null); }
   };
   return (
@@ -715,7 +718,7 @@ export function AdminApprovalsScreen({ goBack, hostApplications = [], onResolveH
 
 export function AdminBookingsScreen({ goBack }: HostProps) {
   const [remoteRows, setRemoteRows] = useState<any[] | null>(null);
-  useEffect(() => { if (isBackendMode()) void bookinnApi.admin.bookings().then((result: any) => setRemoteRows(result.bookings || [])).catch((error) => console.warn('[BookInn] Admin bookings unavailable:', error.message)); }, []);
+  useEffect(() => { if (isBackendMode()) void bookinnApi.admin.bookings().then((result: any) => setRemoteRows(result.bookings || [])).catch((error) => { showAppToast({ title: 'Bookings could not be loaded', message: userFacingError(error, 'We could not load the booking list. Please try again.'), kind: 'error' }); if (__DEV__) console.warn('[BookInn] Admin bookings unavailable:', error); }); }, []);
   const demoRows = [
     { code: 'BK-2026-000042', property: 'Zolindia Vine', guest: 'Benedict A.', status: 'Confirmed', amount: '₵2,025' },
     { code: 'BK-2026-000041', property: 'Sena Hotel', guest: 'Louise Vuitton', status: 'Pending', amount: '₵1,525' },
@@ -747,7 +750,7 @@ export function HostInsightsScreen({ goBack, availableProperties, hostAvailableP
   useEffect(() => {
     if (!listingId && hostListings[0]?.id) setListingId(hostListings[0].id);
   }, [listingId, hostListings]);
-  useEffect(() => { if (!isBackendMode() || !listingId) return; void bookinnApi.host.analytics({ propertyId: listingId, period: period === 'Weekly' ? 'week' : 'month' }).then(setLiveAnalytics).catch((error) => console.warn('[BookInn] Listing analytics unavailable:', error.message)); }, [listingId, period]);
+  useEffect(() => { if (!isBackendMode() || !listingId) return; void bookinnApi.host.analytics({ propertyId: listingId, period: period === 'Weekly' ? 'week' : 'month' }).then(setLiveAnalytics).catch((error) => { showAppToast({ title: 'Insights unavailable', message: userFacingError(error, 'We could not load listing insights. Please try again.'), kind: 'error' }); if (__DEV__) console.warn('[BookInn] Listing analytics unavailable:', error); }); }, [listingId, period]);
   const selectedListing = hostListings.find((p) => p.id === listingId) ?? hostListings[0];
   if (!selectedListing) return <ScreenShell bottom><TopBar title="Insights" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}}/><View style={styles.emptyAnalytics}><Ionicons name="analytics-outline" size={35} color={theme.colors.muted} /><AppText size={15} weight="800" style={{ marginTop: 12 }}>No listing analytics yet</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 5 }}>Create your first property listing to start seeing bookings, occupancy and revenue insights.</AppText></View></ScreenShell>;
   const demoRows = [
@@ -811,7 +814,7 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
   const [emailCode, setEmailCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordError, setPasswordError] = useState('');
+  const setPasswordError = (message: string) => { if (message) showAppToast({ title: 'Password update', message, kind: 'error' }); };
   const [busy, setBusy] = useState(false);
   const [momoNetwork, setMomoNetwork] = useState('MTN MoMo');
   const [momoName, setMomoName] = useState(name);
@@ -827,15 +830,15 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
       setPayoutAccounts(accounts.accounts || []);
       const primary = (accounts.accounts || []).find((item: any) => item.is_primary) || (accounts.accounts || [])[0];
       if (primary) setSavedMomo({ network: primary.network_code, name: primary.account_name, last4: primary.account_number_last4 });
-    }).catch((error) => console.warn('[BookInn] Host payout preferences unavailable:', error.message));
+    }).catch((error) => { showAppToast({ title: 'Payout details unavailable', message: userFacingError(error, 'We could not load your payout details. Please try again.'), kind: 'error' }); if (__DEV__) console.warn('[BookInn] Host payout preferences unavailable:', error); });
   }, []);
   const saveProfile = async () => {
     setBusy(true);
     try {
       if (isBackendMode()) await bookinnApi.auth.updateProfile({ name: name.trim(), phone: phone.trim() || null });
       setSavedProfile(true);
-      Alert.alert('Profile saved', isBackendMode() ? 'Your profile has been updated.' : 'Your demo profile has been updated locally.');
-    } catch (error) { Alert.alert('Unable to save profile', userFacingError(error, 'We could not save your profile. Please try again.')); }
+      showAppToast({ title: 'Profile saved', message: isBackendMode() ? 'Your profile has been updated.' : 'Your demo profile has been updated locally.', kind: 'success' });
+    } catch (error) { showAppToast({ title: 'Unable to save profile', message: userFacingError(error, 'We could not save your profile. Please try again.'), kind: 'error' }); }
     finally { setBusy(false); }
   };
   const requestCode = async () => {
@@ -847,7 +850,7 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
         if (result.developmentCode) message += ` Development code: ${result.developmentCode}`;
       } else message += ' Demo verification code: 246810.';
       setEmailCodeStep('code'); setEmailCode('');
-      Alert.alert('Verification email requested', message);
+      showAppToast({ title: 'Verification email requested', message, kind: 'info', durationMs: 6000 });
     } catch (error) { setPasswordError(userFacingError(error, 'We could not send the verification code. Please try again.')); }
     finally { setBusy(false); }
   };
@@ -864,12 +867,12 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
     try {
       if (isBackendMode()) await bookinnApi.auth.confirmPasswordChange(emailCode.trim(), newPassword);
       setEmailCodeStep('idle'); setNewPassword(''); setConfirmPassword(''); setEmailCode(''); setPasswordError('');
-      Alert.alert('Password updated', isBackendMode() ? 'Your password has changed. Please sign in again.' : 'The demo password-change flow is complete.');
+      showAppToast({ title: 'Password updated', message: isBackendMode() ? 'Your password has changed. Please sign in again.' : 'The demo password-change flow is complete.', kind: 'success' });
     } catch (error) { setPasswordError(userFacingError(error, 'Your password could not be changed. Please try again.')); }
     finally { setBusy(false); }
   };
   const saveMomo = async () => {
-    if (!momoName.trim() || momoNumber.replace(/\D/g, '').length < 9) { Alert.alert('Check account details', 'Enter the Mobile Money account name and a valid phone number.'); return; }
+    if (!momoName.trim() || momoNumber.replace(/\D/g, '').length < 9) { showAppToast({ title: 'Check account details', message: 'Enter the Mobile Money account name and a valid phone number.', kind: 'warning' }); return; }
     setBusy(true);
     try {
       if (isBackendMode()) {
@@ -878,9 +881,9 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
         setSavedMomo({ network: momoNetwork, name: momoName.trim(), last4: result.account.account_number_last4 });
         const refreshed = await bookinnApi.host.payoutAccounts(); setPayoutAccounts(refreshed.accounts || []);
       } else setSavedMomo({ network: momoNetwork, name: momoName.trim(), last4: momoNumber.replace(/\D/g, '').slice(-4) });
-      Alert.alert('Payout preference saved', isBackendMode() ? 'Your Mobile Money preference has been saved to BookInn. Actual transfers are disabled in the current free setup.' : 'Your Mobile Money payout details have been saved locally for this demo.');
+      showAppToast({ title: 'Payout preference saved', message: isBackendMode() ? 'Your Mobile Money preference has been saved to BookInn. Actual transfers are disabled in the current free setup.' : 'Your Mobile Money payout details have been saved locally for this demo.', kind: 'success' });
       setMomoNumber('');
-    } catch (error) { Alert.alert('Unable to save payout account', userFacingError(error, 'We could not save your payout account. Please try again.')); }
+    } catch (error) { showAppToast({ title: 'Unable to save payout account', message: userFacingError(error, 'We could not save your payout account. Please try again.'), kind: 'error' }); }
     finally { setBusy(false); }
   };
   return (
@@ -899,7 +902,6 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
         {emailCodeStep === 'idle' ? <><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>We will send a one-time verification code to your registered email address before allowing a password change.</AppText><PrimaryButton title="Send email verification code" secondary loading={busy} onPress={() => void requestCode()} style={{ marginTop: 12 }} /></> : null}
         {emailCodeStep === 'code' ? <><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Enter the 6-digit code sent to {userEmail}.</AppText><InputField label="Email verification code" style={{ fontFamily: 'CeraPro-Medium'}} icon="key-outline" value={emailCode} onChangeText={setEmailCode} placeholder="6-digit code" keyboardType="number-pad" maxLength={6} /><PrimaryButton title="Verify code" onPress={verifyCode} /></> : null}
         {emailCodeStep === 'password' ? <><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Code verified. Choose your new password.</AppText><InputField label="New password" style={{ fontFamily: 'CeraPro-Medium'}} icon="lock-closed-outline" value={newPassword} onChangeText={setNewPassword} secureTextEntry placeholder="At least 8 characters" /><InputField label="Confirm new password" style={{ fontFamily: 'CeraPro-Medium'}} icon="lock-closed-outline" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry placeholder="Confirm new password" /><PrimaryButton title="Update password" loading={busy} onPress={() => void savePassword()} /></> : null}
-        {passwordError ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 8, fontFamily: 'CeraPro-Medium' }}>{passwordError}</AppText> : null}
         <AppText size={9} color={theme.colors.muted} style={{ marginTop: 9, fontFamily: 'CeraPro-Medium' }}>{isBackendMode() ? 'A verification code is required to change your password.' : 'Demo verification code: 246810.'}</AppText>
       </SurfaceCard>
       <SectionHeading title="Payout preferences" titleStyle={{fontFamily: 'CeraPro-Medium'}} />

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View, StatusBar, Linking } from 'react-native';
+import { Pressable, StyleSheet, View, StatusBar, Linking } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
@@ -202,6 +202,7 @@ export default function App() {
     } catch (error) {
       const message = userFacingError(error, 'We could not refresh stays. Check your connection and try again.');
       setHomeError(message);
+      showAppToast({ title: 'Could not refresh stays', message, kind: 'error' });
       throw error;
     }
   }, [refreshPublicProperties, role, userId]);
@@ -232,7 +233,11 @@ export default function App() {
           setHomeError('');
         }
       } catch (error) {
-        if (!cancelled) setHomeError(userFacingError(error, 'We could not load stays right now. Please try again.'));
+        if (!cancelled) {
+          const message = userFacingError(error, 'We could not load stays right now. Please try again.');
+          setHomeError(message);
+          showAppToast({ title: 'Stays unavailable', message, kind: 'error' });
+        }
         if (__DEV__) console.warn('[BookInn] Could not load properties from API:', error);
       } finally {
         if (!cancelled) {
@@ -354,7 +359,8 @@ export default function App() {
       const action = wasSaved ? bookinnApi.account.removeBookmark(id) : bookinnApi.account.addBookmark(id);
       void action.catch((error) => {
         setSavedIds((old) => wasSaved ? [...old, id] : old.filter((saved) => saved !== id));
-        console.warn('[BookInn] Bookmark update failed:', error instanceof Error ? error.message : error);
+        showAppToast({ title: 'Unable to update saved stays', message: userFacingError(error, 'We could not update your saved stays. Please try again.'), kind: 'error' });
+        if (__DEV__) console.warn('[BookInn] Bookmark update failed:', error);
       });
     }
   };
@@ -368,7 +374,7 @@ export default function App() {
         const fresh = mapApiProperty(result.property);
         setProperty(fresh);
         setAvailableProperties((old) => [fresh, ...old.filter((item) => item.id !== fresh.id)]);
-      }).catch((error) => console.warn('[BookInn] Property detail refresh failed:', error instanceof Error ? error.message : error));
+      }).catch((error) => { showAppToast({ title: 'Property details unavailable', message: userFacingError(error, 'We could not refresh this property. Please try again.'), kind: 'error' }); if (__DEV__) console.warn('[BookInn] Property detail refresh failed:', error); });
     }
   };
   const createListing = async (nextProperty: Property) => {
@@ -465,7 +471,8 @@ export default function App() {
       if (original.status !== 'Published' && (original.photos || []).length > 0) {
         await bookinnApi.properties.publish(nextProperty.id).catch((error) => {
           // A draft may remain a draft if it still lacks a valid general image or room stock.
-          console.warn('[BookInn] Draft listing was saved but could not be published:', error instanceof Error ? error.message : error);
+          showAppToast({ title: 'Listing saved as draft', message: userFacingError(error, 'Your listing was saved, but could not be published yet. Review its photos and room details.'), kind: 'warning', durationMs: 5500 });
+          if (__DEV__) console.warn('[BookInn] Draft listing was saved but could not be published:', error);
         });
       }
       const mine = await bookinnApi.properties.mine();
@@ -604,10 +611,13 @@ export default function App() {
     // The API only allows authenticated guests to start a property enquiry.
     // Confirm/refresh the session before making the write request.
     if (!userId || userId.startsWith('demo-')) {
-      Alert.alert('Sign in to message the host', 'Please sign in to your BookInn account before contacting this property host.', [
-        { text: 'Not now', style: 'cancel' },
-        { text: 'Sign in', onPress: () => navigate('signin') },
-      ]);
+      showAppToast({
+        title: 'Sign in to message the host',
+        message: 'Please sign in to your BookInn account. Tap this message to continue.',
+        kind: 'warning',
+        durationMs: 5500,
+        onPress: () => navigate('signin'),
+      });
       return;
     }
 
@@ -623,16 +633,19 @@ export default function App() {
       navigate('messages');
     } catch (error) {
       if (error instanceof ApiClientError && error.status === 401) {
-        Alert.alert('Sign-in required', 'Please sign in again to message this host.', [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Sign in', onPress: () => navigate('signin') },
-        ]);
+        showAppToast({
+          title: 'Sign-in required',
+          message: 'Please sign in again to message this host. Tap to continue.',
+          kind: 'warning',
+          durationMs: 5500,
+          onPress: () => navigate('signin'),
+        });
         return;
       }
       const message = error instanceof ApiClientError && error.status === 403
         ? 'This account cannot start a guest enquiry. Please use a guest account.'
         : 'We could not start your conversation. Please check your connection and try again.';
-      Alert.alert('Unable to message host', message);
+      showAppToast({ title: 'Unable to message host', message, kind: 'error' });
     }
   };
 

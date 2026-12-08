@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
   Image,
   RefreshControl,
   ImageBackground,
@@ -40,6 +41,12 @@ import {
 } from '../components/UI';
 import { bookinnApi, isBackendMode } from '../services/api';
 import { userFacingError } from '../errorMessages';
+import { showAppToast } from '../services/toast';
+
+function notifyGuestError(title: string, message: string): void {
+  if (!message.trim()) return;
+  showAppToast({ title, message, kind: 'error' });
+}
 
 export type GuestBaseProps = {
   navigate: (screen: ScreenName) => void;
@@ -128,7 +135,7 @@ export function SignInScreen({ navigate, onSignIn }: {
   const [email, setEmail] = useState(() => isBackendMode() ? '' : 'guest@bookinn.demo');
   const [password, setPassword] = useState(() => isBackendMode() ? '' : 'password123');
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
+  const setError = (message: string) => notifyGuestError('Sign-in issue', message);
   const [loading, setLoading] = useState(false);
   const submit = async () => {
     setError('');
@@ -154,7 +161,6 @@ export function SignInScreen({ navigate, onSignIn }: {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><View style={styles.rememberCheck} /><AppText size={15} color={theme.colors.muted}>Remember me</AppText></View>
         <Pressable onPress={() => navigate('forgot')}><AppText size={15} weight="500" color={theme.colors.inkSoft}>Forgot Password?</AppText></Pressable>
       </View>
-      {error ? <AppText size={12} color={theme.colors.danger} style={{ marginBottom: 10 }}>{error}</AppText> : null}
       <PrimaryButton title="Sign in" loading={loading} onPress={submit} />
       <View style={styles.authFoot}>
         <AppText size={17} color={theme.colors.muted}>Don't have an account? </AppText>
@@ -166,7 +172,7 @@ export function SignInScreen({ navigate, onSignIn }: {
       <View style={styles.orRow}><View style={styles.orLine} /><AppText size={17} color={theme.colors.muted}>or continue with</AppText><View style={styles.orLine} /></View>
       <View style={styles.socialRow}>
         {[{ icon: 'logo-facebook' as const, label: 'Facebook' }, { icon: 'logo-google' as const, label: 'Google' }, { icon: 'logo-apple' as const, label: 'Apple' }].map((item) => (
-          <Pressable key={item.label} style={styles.socialButton} onPress={() => setError(`${item.label} sign-in will be enabled when provider authentication is connected.`)}>
+          <Pressable key={item.label} style={styles.socialButton} onPress={() => showAppToast({ title: `${item.label} sign-in`, message: 'This sign-in option is not available yet.', kind: 'info' })}>
             <Ionicons name={item.icon} size={20} color={theme.colors.ink} />
           </Pressable>
         ))}
@@ -189,7 +195,7 @@ export function SignUpScreen({ navigate, onSignUp, onVerifyEmail }: {
   const [code, setCode] = useState('');
   const [verificationRequired, setVerificationRequired] = useState(false);
   const [developmentCode, setDevelopmentCode] = useState('');
-  const [error, setError] = useState('');
+  const setError = (message: string) => notifyGuestError('Account issue', message);
   const [loading, setLoading] = useState(false);
   const submit = async () => {
     setError('');
@@ -222,14 +228,12 @@ export function SignUpScreen({ navigate, onSignUp, onVerifyEmail }: {
         <InputField label="" icon="call-outline" value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" />
         <InputField label="" icon="lock-closed-outline" value={password} onChangeText={setPassword} placeholder="Password (8+ characters)" secureTextEntry />
         <InputField label="" icon="lock-closed-outline" value={confirm} onChangeText={setConfirm} placeholder="Confirm password" secureTextEntry />
-        {error ? <AppText size={12} color={theme.colors.danger} style={{ marginBottom: 12 }}>{error}</AppText> : null}
         <PrimaryButton title="Sign up" loading={loading} onPress={submit} style={{marginTop: 12}} />
         <View style={styles.authFoot}><AppText size={17} color={theme.colors.muted}>Already have an account? </AppText><Pressable onPress={() => navigate('signin')}><AppText size={17} color={theme.colors.primaryDark} weight="700">Sign in</AppText></Pressable></View>
       </> : <>
         <View style={{ marginTop: 24, marginBottom: 18 }}><AppText size={22} weight="800">Check your email</AppText><AppText size={13} color={theme.colors.muted} style={{ marginTop: 8 }}>We sent a six-digit verification code to {email}. The code expires in 10 minutes.</AppText></View>
         <InputField label="Verification code" icon="key-outline" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" />
         {developmentCode ? <AppText size={11} color={theme.colors.primaryDark} style={{ marginBottom: 10 }}>Development code: {developmentCode}</AppText> : null}
-        {error ? <AppText size={12} color={theme.colors.danger} style={{ marginBottom: 12 }}>{error}</AppText> : null}
         <PrimaryButton title="Verify email" loading={loading} onPress={verify} />
       </>}
     </ScreenShell>
@@ -246,7 +250,7 @@ export function ForgotPasswordScreen({ navigate, onRequestReset, onConfirmReset 
   const [confirm, setConfirm] = useState('');
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [developmentCode, setDevelopmentCode] = useState('');
-  const [error, setError] = useState('');
+  const setError = (message: string) => notifyGuestError('Password reset', message);
   const [loading, setLoading] = useState(false);
   const requestCode = async () => {
     setError('');
@@ -271,7 +275,6 @@ export function ForgotPasswordScreen({ navigate, onRequestReset, onConfirmReset 
       <TopBar title="Reset password" onBack={() => step === 'code' ? setStep('email') : navigate('signin')} />
       <View style={{ marginTop: 24, marginBottom: 22 }}><View style={styles.bigIcon}><Ionicons name="lock-open-outline" size={32} color={theme.colors.primaryDark} /></View><AppText size={24} weight="800" style={{ marginTop: 18 }}>{step === 'email' ? 'Forgot password?' : 'Enter your code'}</AppText><AppText size={13} color={theme.colors.muted} style={{ marginTop: 8 }}>{step === 'email' ? "Enter the email address linked to your account. We'll send a six-digit reset code." : `Enter the code sent to ${email}, then choose a new password.`}</AppText></View>
       {step === 'email' ? <><InputField label="Email address" icon="mail-outline" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" /><PrimaryButton title="Send reset code" loading={loading} onPress={requestCode} disabled={!email.includes('@')} /></> : <><InputField label="Verification code" icon="key-outline" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" /><InputField label="New password" icon="lock-closed-outline" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry /><InputField label="Confirm new password" icon="lock-closed-outline" value={confirm} onChangeText={setConfirm} placeholder="Confirm password" secureTextEntry /><PrimaryButton title="Update password" loading={loading} onPress={savePassword} />{developmentCode ? <AppText size={11} color={theme.colors.primaryDark} style={{ marginTop: 9 }}>Development code: {developmentCode}</AppText> : null}</>}
-      {error ? <AppText size={12} color={theme.colors.danger} style={{ marginTop: 12 }}>{error}</AppText> : null}
     </ScreenShell>
   );
 }
@@ -284,7 +287,7 @@ export function HostActivationScreen({ navigate, onActivateHost }: {
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [error, setError] = useState('');
+  const setError = (message: string) => notifyGuestError('Host activation', message);
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     setError('');
@@ -310,10 +313,54 @@ export function HostActivationScreen({ navigate, onActivateHost }: {
       <InputField label="Create password" icon="lock-closed-outline" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry />
       <InputField label="Confirm password" icon="lock-closed-outline" value={confirmPassword} onChangeText={setConfirmPassword} placeholder="Confirm your password" secureTextEntry />
       {isBackendMode() ? <AppText size={10} color={theme.colors.muted} style={{ marginBottom: 10 }}>Development setup: the activation code is printed in the backend terminal after the administrator approves your application. Email delivery can be enabled when an email provider is configured.</AppText> : <AppText size={10} color={theme.colors.muted} style={{ marginBottom: 10 }}>Host activation is available when the BookInn backend is connected.</AppText>}
-      {error ? <AppText size={11} color={theme.colors.danger} style={{ marginBottom: 10 }}>{error}</AppText> : null}
       <PrimaryButton title={busy ? 'Activating account…' : 'Activate host account'} loading={busy} onPress={() => void submit()} />
       <Pressable onPress={() => navigate('signin')} style={{ alignSelf: 'center', marginTop: 18 }}><AppText size={12} weight="700" color={theme.colors.primaryDark}>Back to sign in</AppText></Pressable>
     </ScreenShell>
+  );
+}
+
+/**
+ * Home-only entrance motion. Children mount at zero opacity while the initial
+ * skeleton is visible, then slide/fade/pop into place once real content is ready.
+ * The component does not replay on pull-to-refresh or filter changes.
+ */
+function StaggeredHomeEntrance({
+  children,
+  delay = 0,
+  enabled,
+}: {
+  children: React.ReactNode;
+  delay?: number;
+  enabled: boolean;
+}) {
+  const progress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!enabled) {
+      progress.setValue(0);
+      return;
+    }
+
+    const animation = Animated.sequence([
+      Animated.delay(Math.max(0, delay)),
+      Animated.spring(progress, {
+        toValue: 1,
+        speed: 19,
+        bounciness: 4,
+        useNativeDriver: true,
+      }),
+    ]);
+    animation.start();
+    return () => animation.stop();
+  }, [delay, enabled, progress]);
+
+  const translateY = progress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] });
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] });
+
+  return (
+    <Animated.View style={{ opacity: progress, transform: [{ translateY }, { scale }] }}>
+      {children}
+    </Animated.View>
   );
 }
 
@@ -346,7 +393,7 @@ export function HomeScreen({
     if (!isBackendMode() || !onSearchProperties) return;
     const timer = setTimeout(() => {
       void onSearchProperties(query, category || 'All', { kind: 'All', minPrice: '', maxPrice: '', rating: 'Any', amenities: [] })
-        .catch(() => undefined);
+        .catch((error) => showAppToast({ title: 'Search unavailable', message: userFacingError(error, 'Property search is temporarily unavailable. Please try again.'), kind: 'error' }));
     }, 350);
     return () => clearTimeout(timer);
   }, [query, category, onSearchProperties]);
@@ -395,46 +442,54 @@ export function HomeScreen({
           </ScrollView>
         </View>
         <View style={styles.homeFeed}>
-          <View style={styles.homePromo}>
-            <View style={{ flex: 1 }}>
-              <AppText size={11} color="#DFF9EB" weight="600" style={{ fontFamily: 'CeraPro-Medium' }}>MAKE YOUR NEXT STAY SPECIAL</AppText>
-              <AppText size={20} weight="800" color="#FFFFFF" style={{ marginTop: 6, fontFamily: 'CeraPro-Medium' }}>Find a place that feels like home.</AppText>
-              <Pressable onPress={() => navigate('search')} style={styles.promoLink}><AppText size={11} weight="700" color={theme.colors.primaryDark} style={{ fontFamily: 'CeraPro-Medium' }}>Explore stays</AppText><Ionicons name="arrow-forward" size={13} color={theme.colors.primaryDark} /></Pressable>
+          <StaggeredHomeEntrance enabled={!isInitialLoading} delay={0}>
+            <View style={styles.homePromo}>
+              <View style={{ flex: 1 }}>
+                <AppText size={11} color="#DFF9EB" weight="600" style={{ fontFamily: 'CeraPro-Medium' }}>MAKE YOUR NEXT STAY SPECIAL</AppText>
+                <AppText size={20} weight="800" color="#FFFFFF" style={{ marginTop: 6, fontFamily: 'CeraPro-Medium' }}>Find a place that feels like home.</AppText>
+                <Pressable onPress={() => navigate('search')} style={styles.promoLink}><AppText size={11} weight="700" color={theme.colors.primaryDark} style={{ fontFamily: 'CeraPro-Medium' }}>Explore stays</AppText><Ionicons name="arrow-forward" size={13} color={theme.colors.primaryDark} /></Pressable>
+              </View>
+              <Image source={require('../../assets/images/housescreen.png')} style={styles.promoArt} resizeMode="contain" />
             </View>
-            <Image source={require('../../assets/images/housescreen.png')} style={styles.promoArt} resizeMode="contain" />
-          </View>
+          </StaggeredHomeEntrance>
 
-          {homeError && availableProperties.length > 0 ? (
-            <Pressable onPress={() => void refresh()} style={styles.homeStatusBanner} accessibilityRole="button">
-              <Ionicons name="cloud-offline-outline" size={17} color={theme.colors.danger} />
-              <AppText size={11} color={theme.colors.inkSoft} style={{ flex: 1 }}>{homeError}</AppText>
-              <AppText size={10} color={theme.colors.primaryDark} weight="700">Retry</AppText>
-            </Pressable>
-          ) : null}
-
-          <SectionHeading title="Top-rated choices" action="See all" onAction={() => navigate('search')} titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
+          <StaggeredHomeEntrance enabled={!isInitialLoading} delay={150}>
+            <SectionHeading title="Top-rated choices" action="See all" onAction={() => navigate('search')} titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
+          </StaggeredHomeEntrance>
           {isInitialLoading ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 4 }}>
               <PropertyCardSkeleton /><PropertyCardSkeleton />
             </ScrollView>
           ) : visibleProperties.length ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 4 }}>
-              {visibleProperties.map((p) => <PropertyCard key={p.id} property={p} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />)}
+              {visibleProperties.map((p, index) => (
+                <StaggeredHomeEntrance key={p.id} enabled={!isInitialLoading} delay={230 + Math.min(index, 6) * 75}>
+                  <PropertyCard property={p} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />
+                </StaggeredHomeEntrance>
+              ))}
             </ScrollView>
           ) : null}
 
-          <SectionHeading title="Close to your location" action="See all" onAction={() => navigate('search')} titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
+          <StaggeredHomeEntrance enabled={!isInitialLoading} delay={760}>
+            <SectionHeading title="Close to your location" action="See all" onAction={() => navigate('search')} titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
+          </StaggeredHomeEntrance>
           {isInitialLoading ? (
             <View style={{ gap: 12 }}><PropertyCardSkeleton horizontal={false} /><PropertyCardSkeleton horizontal={false} /></View>
           ) : visibleProperties.length ? (
-            visibleProperties.slice(1, 3).map((p) => <PropertyCard key={p.id} property={p} horizontal={false} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />)
+            visibleProperties.slice(1, 3).map((p, index) => (
+              <StaggeredHomeEntrance key={p.id} enabled={!isInitialLoading} delay={840 + index * 90}>
+                <PropertyCard property={p} horizontal={false} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />
+              </StaggeredHomeEntrance>
+            ))
           ) : (
-            <SurfaceCard style={{ padding: 18, marginTop: 4, alignItems: 'center', gap: 8 }}>
-              <Ionicons name={homeError ? 'cloud-offline-outline' : 'bed-outline'} size={27} color={theme.colors.muted} />
-              <AppText size={13} weight="700">{homeError ? 'Stays are temporarily unavailable' : 'No stays found yet'}</AppText>
-              <AppText size={11} color={theme.colors.muted} center>{homeError ? 'Check your connection and try loading properties again.' : 'Try another category or refresh to look for new stays.'}</AppText>
-              <PrimaryButton title="Refresh stays" secondary onPress={() => void refresh()} style={{ minHeight: 40, marginTop: 3 }} />
-            </SurfaceCard>
+            <StaggeredHomeEntrance enabled={!isInitialLoading} delay={840}>
+              <SurfaceCard style={{ padding: 18, marginTop: 4, alignItems: 'center', gap: 8 }}>
+                <Ionicons name={homeError ? 'cloud-offline-outline' : 'bed-outline'} size={27} color={theme.colors.muted} />
+                <AppText size={13} weight="700">No stays found yet</AppText>
+                <AppText size={11} color={theme.colors.muted} center>Try another category or refresh to look for new stays.</AppText>
+                <PrimaryButton title="Refresh stays" secondary onPress={() => void refresh()} style={{ minHeight: 40, marginTop: 3 }} />
+              </SurfaceCard>
+            </StaggeredHomeEntrance>
           )}
           <PageFooterSpace />
         </View>
@@ -447,14 +502,13 @@ export function SearchScreen({ navigate, goBack, onSelectProperty, savedIds, onT
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All');
   const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState('');
   useEffect(() => {
     if (!isBackendMode() || !onSearchProperties) return;
     let active = true;
     const timer = setTimeout(() => {
-      setSearching(true); setSearchError('');
+      setSearching(true);
       void onSearchProperties(query, category, searchFilters)
-        .catch((error) => { if (active) setSearchError(userFacingError(error, 'Property search is temporarily unavailable. Please try again.')); })
+        .catch((error) => { if (active) showAppToast({ title: 'Search unavailable', message: userFacingError(error, 'Property search is temporarily unavailable. Please try again.'), kind: 'error' }); })
         .finally(() => { if (active) setSearching(false); });
     }, 400);
     return () => { active = false; clearTimeout(timer); };
@@ -505,7 +559,6 @@ export function SearchScreen({ navigate, goBack, onSelectProperty, savedIds, onT
             <Pressable style={styles.sortButton} onPress={() => navigate('filters')}><Ionicons name="filter-outline" size={16} /><AppText size={11} weight="600">Sort</AppText></Pressable>
           </View>
           {searching ? <AppText size={9} color={theme.colors.muted} style={{ marginBottom: 5 }}>Searching live BookInn listings…</AppText> : null}
-          {searchError ? <AppText size={9} color={theme.colors.danger} style={{ marginBottom: 5 }}>{searchError}</AppText> : null}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 13, height: 35, marginBottom: 15, }} style={{ marginBottom: 8 }}>
             {['All', ...categories].map((item) => <Chip key={item} label={item} active={category === item} onPress={() => setCategory(item)} />)}
           </ScrollView>
@@ -724,8 +777,8 @@ export function BookingScreen({ property, booking, updateBooking, navigate, goBa
             const toIso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
             setCheckingAvailability(true);
             void bookinnApi.bookings.availability(selectedRoomType.id, toIso(checkIn), toIso(checkOut as Date), 1)
-              .then((result: any) => { if (!result.available) { Alert.alert('Room unavailable', `Only ${result.availableUnits} unit(s) are available for the selected dates. Please choose different dates or another room type.`); return; } continueToPayment(); })
-              .catch((error) => Alert.alert('Unable to check availability', userFacingError(error, 'We could not check availability. Please try again.')))
+              .then((result: any) => { if (!result.available) { showAppToast({ title: 'Room unavailable', message: `Only ${result.availableUnits} unit(s) are available for the selected dates. Please choose different dates or another room type.`, kind: 'warning' }); return; } continueToPayment(); })
+              .catch((error) => showAppToast({ title: 'Availability check failed', message: userFacingError(error, 'We could not check availability. Please try again.'), kind: 'error' }))
               .finally(() => setCheckingAvailability(false));
           }} style={{ minWidth: 132 }} />
         </View>
@@ -743,7 +796,7 @@ export function PaymentScreen({ property, booking, updateBooking, navigate, goBa
   const [momoNetwork, setMomoNetwork] = useState<'mtn' | 'atl' | 'vod'>('mtn');
   const [submitting, setSubmitting] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [error, setError] = useState('');
+  const setError = (message: string) => notifyGuestError('Payment issue', message);
   const method = booking.paymentMethod === 'Debit or Credit Card' ? 'card' : booking.paymentMethod === 'Bank Transfer' ? 'bank_transfer' : 'mobile_money';
   const isZeroCostApiMode = isBackendMode() && !paymentsEnabled;
   const submitPayment = async () => {
@@ -782,7 +835,6 @@ export function PaymentScreen({ property, booking, updateBooking, navigate, goBa
         <View style={{ flexDirection: 'row', gap: 7, marginBottom: 10 }}>{([{id:'mtn',label:'MTN MoMo'},{id:'atl',label:'AT Money'},{id:'vod',label:'Telecel Cash'}] as const).map((item) => <Chip key={item.id} label={item.label} active={momoNetwork === item.id} onPress={() => setMomoNetwork(item.id)} />)}</View>
         <InputField label="Mobile Money number" icon="phone-portrait-outline" value={momoPhone} onChangeText={setMomoPhone} keyboardType="phone-pad" placeholder="024 XXX XXXX" />
       </SurfaceCard> : null}</>}
-      {error ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 10 }}>{error}</AppText> : null}
       {!remotePaymentPending ? <PrimaryButton title={isZeroCostApiMode ? (submitting ? 'Creating reservation hold...' : 'Create temporary reservation hold') : (submitting ? 'Starting payment...' : 'Confirm payment')} disabled={submitting} onPress={submitPayment} style={{ marginTop: 18 }} /> : <PrimaryButton title={verifying ? 'Checking payment...' : 'I have completed payment · Verify'} disabled={verifying} onPress={verifyPayment} style={{ marginTop: 18 }} />}
       {remotePaymentPending && method === 'mobile_money' ? <AppText size={10} color={theme.colors.muted} center style={{ marginTop: 8 }}>Approve the payment request on your phone, then tap Verify.</AppText> : null}
       <Modal visible={bookingHoldCreated} transparent animationType="fade" onRequestClose={onCloseBookingHold}>
@@ -814,11 +866,10 @@ const TICKET_QR_DATA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAL4AAAC+CA
 export function TicketScreen({ property, booking, goBack, userName = 'Benedict', remoteBookingId }: GuestBaseProps) {
   const [downloading, setDownloading] = useState(false);
   const [remoteTicket, setRemoteTicket] = useState<{ booking: Record<string, unknown>; qrCodeDataUrl: string; qrPayload: string } | null>(null);
-  const [ticketError, setTicketError] = useState('');
   useEffect(() => {
     if (!isBackendMode() || !remoteBookingId) return;
     let current = true;
-    bookinnApi.bookings.ticket(remoteBookingId).then((result) => { if (current) setRemoteTicket(result.ticket); }).catch((error) => { if (current) setTicketError(userFacingError(error, 'Your booking ticket could not be loaded. Please try again.')); });
+    bookinnApi.bookings.ticket(remoteBookingId).then((result) => { if (current) setRemoteTicket(result.ticket); }).catch((error) => { if (current) showAppToast({ title: 'Ticket unavailable', message: userFacingError(error, 'Your booking ticket could not be loaded. Please try again.'), kind: 'error' }); });
     return () => { current = false; };
   }, [remoteBookingId]);
   const snapshot = remoteTicket?.booking || {};
@@ -844,7 +895,7 @@ export function TicketScreen({ property, booking, goBack, userName = 'Benedict',
   return (
     <ScreenShell>
       <TopBar title="Ticket" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/>
-      <View style={styles.ticketCenter}><AppText size={20} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{property.name}</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{property.area}</AppText><View style={styles.qrMock}><Image source={{ uri: qrSource }} style={styles.qrImage} resizeMode="contain" /><View style={styles.qrLogo}><Ionicons name="home" color="#FFFFFF" size={15} /></View></View><AppText size={11} color={theme.colors.muted}>Booking reference · {reference}</AppText>{ticketError ? <AppText size={10} color={theme.colors.danger}>{ticketError}</AppText> : null}{!remoteTicket && isBackendMode() && remoteBookingId ? <AppText size={9} color={theme.colors.muted}>Loading secure ticket QR…</AppText> : null}</View>
+      <View style={styles.ticketCenter}><AppText size={20} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{property.name}</AppText><AppText size={11} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{property.area}</AppText><View style={styles.qrMock}><Image source={{ uri: qrSource }} style={styles.qrImage} resizeMode="contain" /><View style={styles.qrLogo}><Ionicons name="home" color="#FFFFFF" size={15} /></View></View><AppText size={11} color={theme.colors.muted}>Booking reference · {reference}</AppText>{!remoteTicket && isBackendMode() && remoteBookingId ? <AppText size={9} color={theme.colors.muted}>Loading secure ticket QR…</AppText> : null}</View>
       <SurfaceCard style={{ marginTop: 18 }}>
         <View style={styles.costRow}><AppText size={12} weight="700">Name</AppText><AppText size={11} color={theme.colors.muted}>{userName}</AppText></View>
         <View style={styles.costRow}><AppText size={12} weight="700">Room</AppText><AppText size={11} color={theme.colors.muted}>{roomName}</AppText></View>
@@ -863,10 +914,10 @@ export function ReviewScreen({ property, navigate, goBack, canReview = false, on
   const [review, setReview] = useState('');
   const [sent, setSent] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const setError = (message: string) => notifyGuestError('Review not submitted', message);
   const submit = async () => {
     setError(''); setSaving(true);
-    try { await onReviewSubmitted?.(rating, review.trim()); setSent(true); }
+    try { await onReviewSubmitted?.(rating, review.trim()); setSent(true); showAppToast({ title: 'Review submitted', message: 'Thank you for sharing your experience.', kind: 'success' }); }
     catch (e) { setError(userFacingError(e, 'Your review could not be submitted. Please try again.')); }
     finally { setSaving(false); }
   };
@@ -882,8 +933,6 @@ export function ReviewScreen({ property, navigate, goBack, canReview = false, on
       <AppText size={14} weight="700" center style={{ marginTop: 27 }}>Please give your rating and review</AppText>
       <View style={styles.ratingStars}>{[1, 2, 3, 4, 5].map((n) => <Pressable key={n} onPress={() => setRating(n)}><Ionicons name={n <= rating ? 'star' : 'star-outline'} size={34} color={theme.colors.yellow} /></Pressable>)}</View>
       <View style={styles.reviewInput}><TextInput value={review} onChangeText={setReview} placeholder="Short description..." placeholderTextColor={theme.colors.muted} multiline textAlignVertical="top" style={{ fontSize: 13, color: theme.colors.ink, minHeight: 140 }} /></View>
-      {sent ? <AppText size={12} color={theme.colors.primaryDark} center>Thank you! Your verified review has been submitted.</AppText> : null}
-      {error ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 8 }}>{error}</AppText> : null}
       <View style={{ flexDirection: 'row', gap: 12, marginTop: 22 }}><PrimaryButton title="Later" secondary onPress={() => navigate('notifications')} style={{ flex: 1 }} /><PrimaryButton title={saving ? 'Submitting...' : 'Rate'} disabled={!review.trim() || saving || sent} onPress={submit} style={{ flex: 1 }} /></View>
     </ScreenShell>
   );
@@ -967,7 +1016,7 @@ export function GuestBookingsScreen({ navigate, goBack, onSelectProperty, remote
         <View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Booking total</AppText><AppText size={12} weight="800" color={theme.colors.primaryDark}>{row.amount}</AppText></View>
         <View style={{ flexDirection: 'row', gap: 9, marginTop: 14 }}>
           {['confirmed','checked_in','completed'].includes(row.status) ? <PrimaryButton title="View ticket" onPress={() => onViewBookingTicket ? onViewBookingTicket(row.id) : navigate('ticket')} style={{ flex: 1 }} /> : null}
-          {tab === 'Upcoming' && row.status === 'pending_payment' && remoteMode && onCancelBooking ? <PrimaryButton title="Release unpaid hold" secondary onPress={() => Alert.alert('Release this reservation?', 'This will cancel the unpaid hold and return the room units to availability.', [{ text: 'Keep hold', style: 'cancel' }, { text: 'Release hold', style: 'destructive', onPress: () => { void Promise.resolve(onCancelBooking(row.id)).then(() => Alert.alert('Hold released', 'The unpaid reservation has been cancelled.')).catch((error) => Alert.alert('Unable to release hold', userFacingError(error, 'We could not release this reservation. Please try again.'))); } }])} style={{ flex: 1 }} /> : null}
+          {tab === 'Upcoming' && row.status === 'pending_payment' && remoteMode && onCancelBooking ? <PrimaryButton title="Release unpaid hold" secondary onPress={() => Alert.alert('Release this reservation?', 'This will cancel the unpaid hold and return the room units to availability.', [{ text: 'Keep hold', style: 'cancel' }, { text: 'Release hold', style: 'destructive', onPress: () => { void Promise.resolve(onCancelBooking(row.id)).then(() => showAppToast({ title: 'Hold released', message: 'The unpaid reservation has been cancelled.', kind: 'success' })).catch((error) => showAppToast({ title: 'Unable to release hold', message: userFacingError(error, 'We could not release this reservation. Please try again.'), kind: 'error' })); } }])} style={{ flex: 1 }} /> : null}
           {tab === 'Upcoming' ? <PrimaryButton title="Property" secondary onPress={() => { const match = availableProperties.find((item) => item.id === (row as any).propertyId || item.name === row.propertyName); if (match) onSelectProperty(match); navigate('property'); }} style={{ flex: 1 }} /> : null}
         </View>
       </SurfaceCard>)}
@@ -1006,7 +1055,7 @@ export function AccountMenuScreen({ title, navigate, goBack, userName = 'Benedic
   const [saving, setSaving] = useState(false);
   let body: React.ReactNode;
   if (title === 'Personal details') {
-    body = <><InputField label="Full name" value={name} onChangeText={setName} icon="person-outline" /><InputField label="Email address" value={email} onChangeText={setEmail} icon="mail-outline" editable={false} /><InputField label="Phone number" value={phone} onChangeText={setPhone} icon="call-outline" keyboardType="phone-pad" /><PrimaryButton title={saving ? 'Saving...' : 'Save changes'} loading={saving} onPress={() => { setSaving(true); Promise.resolve(onSaveProfile?.(name, phone)).then(() => Alert.alert('Profile updated', 'Your profile details have been saved.')).catch((error) => Alert.alert('Unable to save profile', userFacingError(error, 'We could not save your profile. Please try again.'))).finally(() => setSaving(false)); }} /></>;
+    body = <><InputField label="Full name" value={name} onChangeText={setName} icon="person-outline" /><InputField label="Email address" value={email} onChangeText={setEmail} icon="mail-outline" editable={false} /><InputField label="Phone number" value={phone} onChangeText={setPhone} icon="call-outline" keyboardType="phone-pad" /><PrimaryButton title={saving ? 'Saving...' : 'Save changes'} loading={saving} onPress={() => { setSaving(true); Promise.resolve(onSaveProfile?.(name, phone)).then(() => showAppToast({ title: 'Profile updated', message: 'Your profile details have been saved.', kind: 'success' })).catch((error) => showAppToast({ title: 'Unable to save profile', message: userFacingError(error, 'We could not save your profile. Please try again.'), kind: 'error' })).finally(() => setSaving(false)); }} /></>;
   } else if (title === 'Travel history') {
     body = <>{remoteMode ? (remoteStays.length ? remoteStays.map((stay) => <SurfaceCard key={String(stay.id)} style={{ marginBottom: 10 }}><View style={styles.costRow}><AppText size={12} weight="700">{String(stay.property_name || 'BookInn property')}</AppText><AppText size={10} color={theme.colors.primaryDark}>{String(stay.status || '').replaceAll('_', ' ')}</AppText></View><AppText size={11} color={theme.colors.muted}>{String(stay.check_in || '')} – {String(stay.check_out || '')}</AppText><AppText size={10} color={theme.colors.muted}>{String(stay.room_type || '')} · {stay.total_amount ? `₵${Number(stay.total_amount).toLocaleString()}` : ''}</AppText></SurfaceCard>) : <SurfaceCard><AppText size={11} color={theme.colors.muted}>Your completed and past reservations will appear here after you stay.</AppText></SurfaceCard>) : <SurfaceCard><View style={styles.costRow}><AppText size={12} weight="700">Zolindia Vine</AppText><AppText size={10} color={theme.colors.primaryDark}>Completed</AppText></View><AppText size={11} color={theme.colors.muted}>Tema · March 12–16, 2026</AppText><Divider /><View style={styles.costRow}><AppText size={12} weight="700">Sena Hotel</AppText><AppText size={10} color={theme.colors.primaryDark}>Completed</AppText></View><AppText size={11} color={theme.colors.muted}>Tema · January 08–10, 2026</AppText></SurfaceCard>}</>;
   } else if (title === 'General settings') {
