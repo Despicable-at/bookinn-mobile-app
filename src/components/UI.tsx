@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Image,
   ImageBackground,
   ImageSourcePropType,
@@ -262,6 +263,52 @@ export function PropertyCard({
         </View>
       </View>
     </Pressable>
+  );
+}
+
+function SkeletonBlock({ style }: { style?: StyleProp<ViewStyle> }) {
+  const opacity = useRef(new Animated.Value(0.48)).current;
+  useEffect(() => {
+    const animation = Animated.loop(Animated.sequence([
+      Animated.timing(opacity, { toValue: 0.86, duration: 760, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 0.48, duration: 760, useNativeDriver: true }),
+    ]));
+    animation.start();
+    return () => animation.stop();
+  }, [opacity]);
+  return <Animated.View style={[{ backgroundColor: '#E7EEEA', opacity, borderRadius: 8 }, style]} />;
+}
+
+export function PropertyCardSkeleton({ horizontal = true }: { horizontal?: boolean }) {
+  return (
+    <View style={[styles.propertyCard, horizontal ? { width: 270 } : styles.fullCard, { padding: 8 }]} accessibilityLabel="Loading property">
+      <SkeletonBlock style={{ height: 142, width: '100%', borderRadius: 13 }} />
+      <View style={{ paddingHorizontal: 5, paddingTop: 10, gap: 9 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+          <SkeletonBlock style={{ height: 14, flex: 1 }} />
+          <SkeletonBlock style={{ height: 14, width: 76 }} />
+        </View>
+        <SkeletonBlock style={{ height: 10, width: '42%' }} />
+        <View style={{ flexDirection: 'row', gap: 12 }}>
+          <SkeletonBlock style={{ height: 9, width: 52 }} />
+          <SkeletonBlock style={{ height: 9, width: 55 }} />
+          <SkeletonBlock style={{ height: 9, width: 48 }} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function MessageRowSkeleton() {
+  return (
+    <View style={{ minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#FFFFFF', borderRadius: 14, marginBottom: 9 }} accessibilityLabel="Loading conversation">
+      <SkeletonBlock style={{ width: 44, height: 44, borderRadius: 22 }} />
+      <View style={{ flex: 1, gap: 8 }}>
+        <SkeletonBlock style={{ height: 12, width: '45%' }} />
+        <SkeletonBlock style={{ height: 10, width: '78%' }} />
+      </View>
+      <SkeletonBlock style={{ height: 9, width: 35 }} />
+    </View>
   );
 }
 

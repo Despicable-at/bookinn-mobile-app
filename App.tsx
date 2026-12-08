@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View, StatusBar, Linking } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
@@ -8,8 +8,12 @@ import { initialHostApplications, properties } from './src/data';
 import type { BookingDetails, HostApplicationStatus, Property, ScreenName, SearchFilters, UserRole } from './src/types';
 import { activateApprovedHostRemote, backendModeEnabled, registerRemote, restoreRemoteSession, signInDemo, signInRemote, signOutRemote, verifyEmailRemote } from './src/services/auth';
 import { ApiClientError, bookinnApi, uploadLocalImage, type ApiProperty } from './src/services/api';
-import { registerForBookInnPush } from './src/services/push';
+import { addBookInnForegroundNotificationListener, addBookInnNotificationResponseListener, getLastBookInnNotificationResponse, registerForBookInnPush, unregisterBookInnPush } from './src/services/push';
+import { ToastBannerHost } from './src/components/ToastBannerHost';
+import { showAppToast } from './src/services/toast';
 import { AppText } from './src/components/UI';
+import { AppErrorBoundary } from './src/components/AppErrorBoundary';
+import { userFacingError } from './src/errorMessages';
 import {
   AccountMenuScreen, BookmarksScreen, BookingScreen, FilterScreen, ForgotPasswordScreen,
   GalleryScreen, HostActivationScreen, LocationScreen, GuestBookingsScreen, HomeScreen, OnboardingScreen,
@@ -98,6 +102,11 @@ export default function App() {
   const [property, setProperty] = useState<Property>(properties[0]);
   const [editingProperty, setEditingProperty] = useState<Property | null>(null);
   const [availableProperties, setAvailableProperties] = useState<Property[]>(() => backendModeEnabled() ? [] : properties);
+  const [homeLoading, setHomeLoading] = useState(() => backendModeEnabled());
+  const [homeError, setHomeError] = useState('');
+  const [pendingMessageConversationId, setPendingMessageConversationId] = useState<string | null>(null);
+  const [sessionReady, setSessionReady] = useState(() => !backendModeEnabled());
+  const queuedPushResponse = useRef<Record<string, unknown> | null>(null);
   const [hostProperties, setHostProperties] = useState<Property[]>(() => backendModeEnabled() ? [] : properties.filter((item) => item.hostId === 'demo-host-001'));
   const [remoteBookings, setRemoteBookings] = useState<Array<Record<string, unknown>>>([]);
   const [remoteStays, setRemoteStays] = useState<RemoteStay[]>([]);
@@ -141,6 +150,7 @@ export default function App() {
       limit: 50,
     });
     setAvailableProperties(result.properties.map(mapApiProperty));
+    setHomeError('');
   }, []);
 
   const refreshPublicProperties = useCallback(async () => {
@@ -183,10 +193,25 @@ export default function App() {
     }
   };
 
+  const refreshHome = useCallback(async () => {
+    if (!backendModeEnabled()) return;
+    setHomeError('');
+    try {
+      await refreshPublicProperties();
+      if (userId && !userId.startsWith('demo-')) await refreshRemoteRoleData(role);
+    } catch (error) {
+      const message = userFacingError(error, 'We could not refresh stays. Check your connection and try again.');
+      setHomeError(message);
+      throw error;
+    }
+  }, [refreshPublicProperties, role, userId]);
+
   useEffect(() => {
     if (!backendModeEnabled()) return;
     let cancelled = false;
     const loadRemote = async () => {
+      setHomeLoading(true);
+      setHomeError('');
       try {
         const restored = await restoreRemoteSession();
         if (!cancelled && restored) {
@@ -202,9 +227,18 @@ export default function App() {
       } catch { /* A stale token is handled by the API client; remain at sign-in. */ }
       try {
         const response = await bookinnApi.properties.search({ limit: 50 });
-        if (!cancelled) setAvailableProperties(response.properties.map(mapApiProperty));
+        if (!cancelled) {
+          setAvailableProperties(response.properties.map(mapApiProperty));
+          setHomeError('');
+        }
       } catch (error) {
-        console.warn('[BookInn] Could not load properties from API:', error instanceof Error ? error.message : error);
+        if (!cancelled) setHomeError(userFacingError(error, 'We could not load stays right now. Please try again.'));
+        if (__DEV__) console.warn('[BookInn] Could not load properties from API:', error);
+      } finally {
+        if (!cancelled) {
+          setHomeLoading(false);
+          setSessionReady(true);
+        }
       }
     };
     void loadRemote();
@@ -251,6 +285,67 @@ export default function App() {
     setHistory((old) => old.slice(0, -1));
     setScreen(previous);
   }, [history, role]);
+
+  const handlePushResponse = useCallback((data: Record<string, unknown>) => {
+    // A cold-start notification can be delivered before SecureStore session
+    // restoration completes. Queue it until a real account is ready instead of
+    // opening an authenticated screen with the demo/placeholder user ID.
+    const hasAccount = !backendModeEnabled() || !userId.startsWith('demo-');
+    if (!sessionReady || !hasAccount) {
+      queuedPushResponse.current = data;
+      return;
+    }
+
+    const category = String(data.category || '');
+    const conversationId = typeof data.conversationId === 'string' ? data.conversationId : '';
+    if (category === 'new_message' && conversationId && role !== 'admin') {
+      setPendingMessageConversationId(conversationId);
+      navigate('messages');
+      return;
+    }
+    navigate('notifications');
+  }, [navigate, role, sessionReady, userId]);
+
+  useEffect(() => {
+    const queued = queuedPushResponse.current;
+    const hasAccount = !backendModeEnabled() || !userId.startsWith('demo-');
+    if (!sessionReady || !hasAccount || !queued) return;
+    queuedPushResponse.current = null;
+    handlePushResponse(queued);
+  }, [handlePushResponse, sessionReady, userId]);
+
+  const initialPushResponseHandled = useRef(false);
+  useEffect(() => {
+    const subscription = addBookInnNotificationResponseListener(handlePushResponse);
+    if (!initialPushResponseHandled.current) {
+      initialPushResponseHandled.current = true;
+      void getLastBookInnNotificationResponse()
+        .then((data) => { if (data) handlePushResponse(data); })
+        .catch((error) => { if (__DEV__) console.warn('[BookInn] Could not read the last notification response:', error); });
+    }
+    return () => subscription.remove();
+  }, [handlePushResponse]);
+
+  // While BookInn is open, show remote notifications using the branded in-app
+  // toast instead of the operating system's generic foreground banner. The
+  // toast is temporary and tapping it follows the same deep-link route as a
+  // notification tapped from the system tray.
+  useEffect(() => {
+    const subscription = addBookInnForegroundNotificationListener((notification) => {
+      const data = notification.data || {};
+      const category = String(data.category || '');
+      const title = notification.title?.trim() || (category === 'new_message' ? 'New message' : 'BookInn update');
+      const message = notification.body?.trim() || 'You have a new update.';
+      showAppToast({
+        title,
+        message,
+        kind: category.includes('failed') || category.includes('cancelled') ? 'warning' : 'info',
+        durationMs: category === 'new_message' ? 4800 : 4200,
+        onPress: () => handlePushResponse(data),
+      });
+    });
+    return () => subscription.remove();
+  }, [handlePushResponse]);
 
   const toggleSave = (id: string) => {
     const wasSaved = savedIds.includes(id);
@@ -407,6 +502,7 @@ export default function App() {
   const applySession = (session: { id: string; name: string; email: string; role: UserRole; hasHostAccess: boolean }) => {
     setRole(session.role);
     setHasHostAccess(session.hasHostAccess);
+    setSessionReady(true);
     setUserId(session.id);
     setUserName(session.name);
     setUserEmail(session.email);
@@ -451,6 +547,7 @@ export default function App() {
     if (!backendModeEnabled()) throw new Error('Connect the BookInn backend to activate an approved host account.');
     const session = await activateApprovedHostRemote(email, code, password);
     applySession(session);
+    void registerForBookInnPush().catch((error) => console.warn('[BookInn] Push registration skipped:', error));
     await refreshRemoteRoleData('host');
   };
 
@@ -467,7 +564,10 @@ export default function App() {
 
   const handleSignOut = async () => {
     try {
-      if (backendModeEnabled()) await signOutRemote();
+      if (backendModeEnabled()) {
+        await unregisterBookInnPush().catch((error) => { if (__DEV__) console.warn('[BookInn] Push device could not be unregistered:', error); });
+        await signOutRemote();
+      }
     } finally {
       setRole('guest');
       setHasHostAccess(false);
@@ -515,10 +615,11 @@ export default function App() {
       // The API client attaches the current bearer token and coordinates refresh
       // if this request receives 401. Avoid a separate /auth/me preflight here:
       // it adds another protected request and can race with other startup calls.
-      await bookinnApi.messages.start({
+      const started = await bookinnApi.messages.start({
         propertyId: selected.id,
         message: `Hello, I am interested in ${selected.name}. Please share more information about availability and the room options.`,
-      });
+      }) as { conversationId?: string };
+      if (started.conversationId) setPendingMessageConversationId(started.conversationId);
       navigate('messages');
     } catch (error) {
       if (error instanceof ApiClientError && error.status === 401) {
@@ -653,6 +754,9 @@ export default function App() {
     onMessageHost: handleMessageHost, onSaveProfile: savePersonalDetails, remoteStays,
     currentRole: role, currentUserId: userId, userName, userEmail, onSetRole: setRole, hasHostAccess,
     notificationsCount: unreadNotifications + unreadReviewNotifications,
+    homeLoading, homeError, onRefresh: refreshHome, onClearHomeError: () => setHomeError(''),
+    initialConversationId: pendingMessageConversationId,
+    onInitialConversationHandled: () => setPendingMessageConversationId(null),
     bookingConfirmed, onCloseBookingSuccess: () => setBookingConfirmed(false),
     onViewTicket: () => { setBookingConfirmed(false); navigate('ticket'); },
     canReview, onReviewSubmitted,
@@ -675,7 +779,7 @@ export default function App() {
     case 'gallery': content = <GalleryScreen {...common} />; break;
     case 'location': content = <LocationScreen {...common} />; break;
     case 'reviews': content = <ReviewsScreen {...common} />; break;
-    case 'notifications': content = <NotificationsScreen {...common} reviewRequests={reviewRequests} onStartReview={onStartReview} />; break;
+    case 'notifications': content = <NotificationsScreen {...common} reviewRequests={reviewRequests} onStartReview={onStartReview} onNotificationPress={(notification) => { const data = notification.data && typeof notification.data === 'object' ? notification.data as Record<string, unknown> : {}; const conversationId = typeof data.conversationId === 'string' ? data.conversationId : ''; if (conversationId && role !== 'admin') { setPendingMessageConversationId(conversationId); navigate('messages'); } }} />; break;
     case 'booking': content = <BookingScreen {...common} />; break;
     case 'payment': content = <PaymentScreen {...common} />; break;
     case 'ticket': content = <TicketScreen {...common} />; break;
@@ -705,18 +809,21 @@ export default function App() {
   const adminScreenList = ['hostDashboard', 'adminApprovals', 'adminUsers', 'adminBookings'];
   const showHostTabs = role === 'host' && hostScreenList.includes(screen) || role === 'admin' && adminScreenList.includes(screen);
 
-  if (fontError) throw fontError;
-  if (!fontsLoaded) return null;
+  if (fontError && __DEV__) console.warn('[BookInn] A display font could not be loaded; using system fonts.', fontError);
+  if (!fontsLoaded && !fontError) return null;
 
   return (
-    <SafeAreaProvider>
-      <View style={styles.appRoot}>
-        <StatusBar barStyle="dark-content" />
-        {content}
-        {guestTab ? guestBottomTabs(guestTab, navigate) : null}
-        {showHostTabs ? <HostBottomTabs active={screen} navigate={navigate} admin={role === 'admin'} /> : null}
-      </View>
-    </SafeAreaProvider>
+    <AppErrorBoundary>
+      <SafeAreaProvider>
+        <View style={styles.appRoot}>
+          <StatusBar barStyle="dark-content" />
+          {content}
+          {guestTab ? guestBottomTabs(guestTab, navigate) : null}
+          {showHostTabs ? <HostBottomTabs active={screen} navigate={navigate} admin={role === 'admin'} /> : null}
+          <ToastBannerHost />
+        </View>
+      </SafeAreaProvider>
+    </AppErrorBoundary>
   );
 }
 

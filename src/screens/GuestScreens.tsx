@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  RefreshControl,
   ImageBackground,
   Modal,
   Pressable,
@@ -29,6 +30,7 @@ import {
   PageFooterSpace,
   PrimaryButton,
   PropertyCard,
+  PropertyCardSkeleton,
   ScreenShell,
   SectionHeading,
   SurfaceCard,
@@ -37,6 +39,7 @@ import {
   propertyImageSource,
 } from '../components/UI';
 import { bookinnApi, isBackendMode } from '../services/api';
+import { userFacingError } from '../errorMessages';
 
 export type GuestBaseProps = {
   navigate: (screen: ScreenName) => void;
@@ -135,7 +138,7 @@ export function SignInScreen({ navigate, onSignIn }: {
     }
     setLoading(true);
     try { await onSignIn(email.trim(), password); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Unable to sign in'); }
+    catch (e) { setError(userFacingError(e, 'We could not sign you in. Check your details and try again.')); }
     finally { setLoading(false); }
   };
   return (
@@ -199,7 +202,7 @@ export function SignUpScreen({ navigate, onSignUp, onVerifyEmail }: {
         setVerificationRequired(true);
         setDevelopmentCode(result.developmentCode || '');
       }
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to create your account.'); }
+    } catch (e) { setError(userFacingError(e, 'We could not create your account. Please try again.')); }
     finally { setLoading(false); }
   };
   const verify = async () => {
@@ -207,7 +210,7 @@ export function SignUpScreen({ navigate, onSignUp, onVerifyEmail }: {
     if (!/^\d{6}$/.test(code.trim())) return setError('Enter the six-digit verification code.');
     setLoading(true);
     try { await onVerifyEmail(email.trim(), code.trim()); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Email verification failed.'); }
+    catch (e) { setError(userFacingError(e, 'Email verification failed. Check the code and try again.')); }
     finally { setLoading(false); }
   };
   return (
@@ -250,7 +253,7 @@ export function ForgotPasswordScreen({ navigate, onRequestReset, onConfirmReset 
     if (!email.includes('@')) return setError('Enter a valid email address.');
     setLoading(true);
     try { setDevelopmentCode((await onRequestReset(email.trim())) ?? ''); setStep('code'); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Unable to request a reset code.'); }
+    catch (e) { setError(userFacingError(e, 'We could not request a reset code. Please try again.')); }
     finally { setLoading(false); }
   };
   const savePassword = async () => {
@@ -260,7 +263,7 @@ export function ForgotPasswordScreen({ navigate, onRequestReset, onConfirmReset 
     if (password !== confirm) return setError('Your passwords do not match.');
     setLoading(true);
     try { await onConfirmReset(email.trim(), code.trim(), password); navigate('signin'); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Unable to reset your password.'); }
+    catch (e) { setError(userFacingError(e, 'We could not reset your password. Please try again.')); }
     finally { setLoading(false); }
   };
   return (
@@ -291,7 +294,7 @@ export function HostActivationScreen({ navigate, onActivateHost }: {
     if (password !== confirmPassword) return setError('Your passwords do not match.');
     setBusy(true);
     try { await onActivateHost(email.trim(), code.trim(), password); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Host account activation failed.'); }
+    catch (e) { setError(userFacingError(e, 'Host account activation failed. Please check your details and try again.')); }
     finally { setBusy(false); }
   };
   return (
@@ -314,18 +317,63 @@ export function HostActivationScreen({ navigate, onActivateHost }: {
   );
 }
 
-export function HomeScreen({ navigate, onSelectProperty, savedIds, onToggleSave, userName, notificationsCount = 0, availableProperties = properties, onSearchProperties }: Pick<GuestBaseProps, 'navigate' | 'onSelectProperty' | 'savedIds' | 'onToggleSave' | 'userName' | 'notificationsCount' | 'availableProperties' | 'onSearchProperties'>) {
+export function HomeScreen({
+  navigate,
+  onSelectProperty,
+  savedIds,
+  onToggleSave,
+  userName,
+  notificationsCount = 0,
+  availableProperties = properties,
+  onSearchProperties,
+  homeLoading = false,
+  homeError = '',
+  onRefresh,
+  onClearHomeError,
+}: Pick<GuestBaseProps, 'navigate' | 'onSelectProperty' | 'savedIds' | 'onToggleSave' | 'userName' | 'notificationsCount' | 'availableProperties' | 'onSearchProperties'> & {
+  homeLoading?: boolean;
+  homeError?: string;
+  onRefresh?: () => Promise<void>;
+  onClearHomeError?: () => void;
+}) {
   const [category, setCategory] = useState('');
   const [query, setQuery] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const filtered = useMemo(() => availableProperties.filter((p) => !category || p.kind.toLowerCase() === category.toLowerCase()), [category, availableProperties]);
+  const visibleProperties = category ? filtered : availableProperties;
+
   useEffect(() => {
     if (!isBackendMode() || !onSearchProperties) return;
-    const timer = setTimeout(() => { void onSearchProperties(query, category || 'All', { kind: 'All', minPrice: '', maxPrice: '', rating: 'Any', amenities: [] }).catch((error) => console.warn('[BookInn] Home property search failed:', error instanceof Error ? error.message : error)); }, 350);
+    const timer = setTimeout(() => {
+      void onSearchProperties(query, category || 'All', { kind: 'All', minPrice: '', maxPrice: '', rating: 'Any', amenities: [] })
+        .catch(() => undefined);
+    }, 350);
     return () => clearTimeout(timer);
   }, [query, category, onSearchProperties]);
+
+  const refresh = async () => {
+    if (!onRefresh || refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } catch {
+      // The parent stores a friendly homeError banner; do not leak a rejected
+      // promise from the RefreshControl event handler.
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const isInitialLoading = homeLoading && availableProperties.length === 0;
   return (
     <ScreenShell scroll={false} contentStyle={{ paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 }}>
-      <ScrollView style={{ flex: 1 }} stickyHeaderIndices={[0]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={{ flex: 1 }}
+        stickyHeaderIndices={[0]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={theme.colors.primaryDark} colors={[theme.colors.primaryDark]} progressBackgroundColor="#FFFFFF" />}
+      >
         <View style={styles.stickyHomeHeader}>
           <View style={styles.homeHeader}>
             <View style={{ flex: 1 }}>
@@ -355,12 +403,39 @@ export function HomeScreen({ navigate, onSelectProperty, savedIds, onToggleSave,
             </View>
             <Image source={require('../../assets/images/housescreen.png')} style={styles.promoArt} resizeMode="contain" />
           </View>
+
+          {homeError && availableProperties.length > 0 ? (
+            <Pressable onPress={() => void refresh()} style={styles.homeStatusBanner} accessibilityRole="button">
+              <Ionicons name="cloud-offline-outline" size={17} color={theme.colors.danger} />
+              <AppText size={11} color={theme.colors.inkSoft} style={{ flex: 1 }}>{homeError}</AppText>
+              <AppText size={10} color={theme.colors.primaryDark} weight="700">Retry</AppText>
+            </Pressable>
+          ) : null}
+
           <SectionHeading title="Top-rated choices" action="See all" onAction={() => navigate('search')} titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 4 }}>
-            {(category ? filtered : availableProperties).map((p) => <PropertyCard key={p.id} property={p} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />)}
-          </ScrollView>
-          <SectionHeading title="Close to your location" action="See all" onAction={() => navigate('search')} titleStyle={{ fontFamily: 'CeraPro-Medium' }}/>
-          {availableProperties.slice(1, 3).map((p) => <PropertyCard key={p.id} property={p} horizontal={false} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />)}
+          {isInitialLoading ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 4 }}>
+              <PropertyCardSkeleton /><PropertyCardSkeleton />
+            </ScrollView>
+          ) : visibleProperties.length ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 4 }}>
+              {visibleProperties.map((p) => <PropertyCard key={p.id} property={p} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />)}
+            </ScrollView>
+          ) : null}
+
+          <SectionHeading title="Close to your location" action="See all" onAction={() => navigate('search')} titleStyle={{ fontFamily: 'CeraPro-Medium' }} />
+          {isInitialLoading ? (
+            <View style={{ gap: 12 }}><PropertyCardSkeleton horizontal={false} /><PropertyCardSkeleton horizontal={false} /></View>
+          ) : visibleProperties.length ? (
+            visibleProperties.slice(1, 3).map((p) => <PropertyCard key={p.id} property={p} horizontal={false} onPress={() => { onSelectProperty(p); navigate('property'); }} saved={savedIds.includes(p.id)} onSave={() => onToggleSave(p.id)} />)
+          ) : (
+            <SurfaceCard style={{ padding: 18, marginTop: 4, alignItems: 'center', gap: 8 }}>
+              <Ionicons name={homeError ? 'cloud-offline-outline' : 'bed-outline'} size={27} color={theme.colors.muted} />
+              <AppText size={13} weight="700">{homeError ? 'Stays are temporarily unavailable' : 'No stays found yet'}</AppText>
+              <AppText size={11} color={theme.colors.muted} center>{homeError ? 'Check your connection and try loading properties again.' : 'Try another category or refresh to look for new stays.'}</AppText>
+              <PrimaryButton title="Refresh stays" secondary onPress={() => void refresh()} style={{ minHeight: 40, marginTop: 3 }} />
+            </SurfaceCard>
+          )}
           <PageFooterSpace />
         </View>
       </ScrollView>
@@ -379,7 +454,7 @@ export function SearchScreen({ navigate, goBack, onSelectProperty, savedIds, onT
     const timer = setTimeout(() => {
       setSearching(true); setSearchError('');
       void onSearchProperties(query, category, searchFilters)
-        .catch((error) => { if (active) setSearchError(error instanceof Error ? error.message : 'Property search is temporarily unavailable.'); })
+        .catch((error) => { if (active) setSearchError(userFacingError(error, 'Property search is temporarily unavailable. Please try again.')); })
         .finally(() => { if (active) setSearching(false); });
     }, 400);
     return () => { active = false; clearTimeout(timer); };
@@ -650,7 +725,7 @@ export function BookingScreen({ property, booking, updateBooking, navigate, goBa
             setCheckingAvailability(true);
             void bookinnApi.bookings.availability(selectedRoomType.id, toIso(checkIn), toIso(checkOut as Date), 1)
               .then((result: any) => { if (!result.available) { Alert.alert('Room unavailable', `Only ${result.availableUnits} unit(s) are available for the selected dates. Please choose different dates or another room type.`); return; } continueToPayment(); })
-              .catch((error) => Alert.alert('Unable to check availability', error instanceof Error ? error.message : 'Please try again.'))
+              .catch((error) => Alert.alert('Unable to check availability', userFacingError(error, 'We could not check availability. Please try again.')))
               .finally(() => setCheckingAvailability(false));
           }} style={{ minWidth: 132 }} />
         </View>
@@ -681,14 +756,14 @@ export function PaymentScreen({ property, booking, updateBooking, navigate, goBa
     try {
       await onBookingComplete({ method, ...(method === 'mobile_money' ? { phone: momoPhone.trim(), provider: momoNetwork } : {}) });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Payment could not be started. Please try again.');
+      setError(userFacingError(e, 'Payment could not be started. Please try again.'));
     } finally { setSubmitting(false); }
   };
   const verifyPayment = async () => {
     if (!onVerifyRemotePayment) return;
     setError(''); setVerifying(true);
     try { await onVerifyRemotePayment(); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Payment has not been confirmed yet.'); }
+    catch (e) { setError(userFacingError(e, 'Payment has not been confirmed yet. Please try again.')); }
     finally { setVerifying(false); }
   };
   return (
@@ -743,7 +818,7 @@ export function TicketScreen({ property, booking, goBack, userName = 'Benedict',
   useEffect(() => {
     if (!isBackendMode() || !remoteBookingId) return;
     let current = true;
-    bookinnApi.bookings.ticket(remoteBookingId).then((result) => { if (current) setRemoteTicket(result.ticket); }).catch((error) => { if (current) setTicketError(error instanceof Error ? error.message : 'Ticket could not be loaded.'); });
+    bookinnApi.bookings.ticket(remoteBookingId).then((result) => { if (current) setRemoteTicket(result.ticket); }).catch((error) => { if (current) setTicketError(userFacingError(error, 'Your booking ticket could not be loaded. Please try again.')); });
     return () => { current = false; };
   }, [remoteBookingId]);
   const snapshot = remoteTicket?.booking || {};
@@ -792,7 +867,7 @@ export function ReviewScreen({ property, navigate, goBack, canReview = false, on
   const submit = async () => {
     setError(''); setSaving(true);
     try { await onReviewSubmitted?.(rating, review.trim()); setSent(true); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Your review could not be submitted.'); }
+    catch (e) { setError(userFacingError(e, 'Your review could not be submitted. Please try again.')); }
     finally { setSaving(false); }
   };
   if (!canReview && !sent) {
@@ -836,11 +911,14 @@ export function ReviewsScreen({ property, goBack }: Pick<GuestBaseProps, 'proper
   return <ScreenShell><TopBar title="Testimonials & Reviews" onBack={goBack} titleStyle={{fontFamily: 'CeraPro-Medium'}}/><View style={styles.reviewFilterRow}><Chip label="All" active={ratingFilter === null} onPress={() => setRatingFilter(null)} />{[5,4,3,2,1].map((rating) => <Chip key={rating} label={`${rating} ★`} active={ratingFilter === rating} onPress={() => setRatingFilter(rating)} />)}</View><View style={styles.costRow}><AppText size={12} color={theme.colors.muted}>{reviews.length} reviews for {property.name}</AppText><AppText size={10} color={theme.colors.muted}>{property.rating.toFixed(1)} ★</AppText></View>{loading ? <AppText size={11} color={theme.colors.muted} style={{ marginTop: 14 }}>Loading reviews…</AppText> : visible.map((item, index) => <SurfaceCard key={item.id || `${item.guest_name}-${index}`} style={{ marginTop: 10, padding: 13 }}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><View style={{ flexDirection: 'row', gap: 3 }}>{[1,2,3,4,5].map((star) => <Ionicons key={star} name={star <= item.rating ? 'star' : 'star-outline'} size={12} color={theme.colors.yellow} />)}</View><AppText size={9} color={theme.colors.muted}>{item.created_at ? new Date(item.created_at).toLocaleDateString() : ''}</AppText></View><AppText size={11} color={theme.colors.inkSoft} style={{ marginTop: 9, lineHeight: 17 }}>“{item.body}”</AppText><View style={styles.reviewAuthor}><View style={styles.reviewAvatar}><AppText size={10} weight="800" color="#FFFFFF">{(item.guest_name || 'Guest').slice(0,1)}</AppText></View><AppText size={11} weight="700">{item.guest_name || 'Verified guest'}</AppText></View></SurfaceCard>)}{!loading && !visible.length ? <View style={styles.emptyState}><AppText size={12} color={theme.colors.muted}>No reviews yet for this rating filter.</AppText></View> : null}</ScreenShell>;
 }
 
-export function NotificationsScreen({ goBack, reviewRequests = [], onStartReview, remoteNotifications = [] }: Pick<GuestBaseProps, 'goBack'> & { reviewRequests?: ReviewRequest[]; onStartReview: (request: ReviewRequest) => void; remoteNotifications?: Array<Record<string, unknown>> }) {
+export function NotificationsScreen({ goBack, reviewRequests = [], onStartReview, remoteNotifications = [], onNotificationPress }: Pick<GuestBaseProps, 'goBack'> & { reviewRequests?: ReviewRequest[]; onStartReview: (request: ReviewRequest) => void; remoteNotifications?: Array<Record<string, unknown>>; onNotificationPress?: (notification: Record<string, unknown>) => void }) {
   const items = [...remoteNotifications].sort((a, b) => new Date(String(b.created_at || 0)).getTime() - new Date(String(a.created_at || 0)).getTime());
   return <ScreenShell><TopBar title="Notifications" onBack={goBack} />
     {reviewRequests.map((request) => <Pressable key={`review-${request.id}`} onPress={() => onStartReview(request)}><SurfaceCard style={{ padding: 13, marginBottom: 10 }}><View style={styles.notificationCardTop}><View style={styles.notificationBellSmall}><Ionicons name="star" size={17} color={theme.colors.primaryDark} /></View><View style={{ flex: 1 }}><AppText size={12} weight="700">How was your stay at {request.property.name}?</AppText><AppText size={10} color={theme.colors.muted}>Your checkout date was {request.checkOut}. Tap to leave a verified review.</AppText></View><View style={styles.unreadMark} /></View><AppText size={10} color={theme.colors.primaryDark} weight="700" style={{ marginTop: 12 }}>Rate this property  ›</AppText></SurfaceCard></Pressable>)}
-    {items.map((item) => <SurfaceCard key={String(item.id)} style={{ padding: 13, marginBottom: 9, opacity: item.read_at ? 0.75 : 1 }}><View style={styles.notificationCardTop}><View style={styles.notificationBellSmall}><Ionicons name={item.category === 'new_message' ? 'chatbubble-outline' : item.category === 'payment_received' ? 'wallet-outline' : 'notifications-outline'} size={17} color={theme.colors.primaryDark} /></View><View style={{ flex: 1 }}><AppText size={12} weight="700">{String(item.title || 'BookInn notification')}</AppText><AppText size={10} color={theme.colors.muted}>{String(item.body || '')}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5 }}>{item.created_at ? new Date(String(item.created_at)).toLocaleString() : ''}</AppText></View>{!item.read_at ? <View style={styles.unreadMark} /> : null}</View></SurfaceCard>)}
+    {items.map((item) => {
+      const content = <SurfaceCard style={{ padding: 13, marginBottom: 9, opacity: item.read_at ? 0.75 : 1 }}><View style={styles.notificationCardTop}><View style={styles.notificationBellSmall}><Ionicons name={item.category === 'new_message' ? 'chatbubble-outline' : item.category === 'payment_received' ? 'wallet-outline' : 'notifications-outline'} size={17} color={theme.colors.primaryDark} /></View><View style={{ flex: 1 }}><AppText size={12} weight="700">{String(item.title || 'BookInn notification')}</AppText><AppText size={10} color={theme.colors.muted}>{String(item.body || '')}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5 }}>{item.created_at ? new Date(String(item.created_at)).toLocaleString() : ''}</AppText></View>{!item.read_at ? <View style={styles.unreadMark} /> : null}</View></SurfaceCard>;
+      return onNotificationPress ? <Pressable key={String(item.id)} onPress={() => onNotificationPress(item)} accessibilityRole="button">{content}</Pressable> : <View key={String(item.id)}>{content}</View>;
+    })}
     {!reviewRequests.length && !items.length ? <View style={styles.emptyState}><View style={styles.bigIcon}><Ionicons name="notifications-outline" size={30} color={theme.colors.primaryDark} /></View><AppText size={15} weight="800" style={{ marginTop: 14 }}>You're all caught up</AppText><AppText size={11} color={theme.colors.muted} center style={{ marginTop: 6, maxWidth: 260 }}>There are no new notifications. A verified review request will appear here only after a booked stay has passed its checkout date.</AppText></View> : null}
   </ScreenShell>;
 }
@@ -889,7 +967,7 @@ export function GuestBookingsScreen({ navigate, goBack, onSelectProperty, remote
         <View style={styles.costRow}><AppText size={11} color={theme.colors.muted}>Booking total</AppText><AppText size={12} weight="800" color={theme.colors.primaryDark}>{row.amount}</AppText></View>
         <View style={{ flexDirection: 'row', gap: 9, marginTop: 14 }}>
           {['confirmed','checked_in','completed'].includes(row.status) ? <PrimaryButton title="View ticket" onPress={() => onViewBookingTicket ? onViewBookingTicket(row.id) : navigate('ticket')} style={{ flex: 1 }} /> : null}
-          {tab === 'Upcoming' && row.status === 'pending_payment' && remoteMode && onCancelBooking ? <PrimaryButton title="Release unpaid hold" secondary onPress={() => Alert.alert('Release this reservation?', 'This will cancel the unpaid hold and return the room units to availability.', [{ text: 'Keep hold', style: 'cancel' }, { text: 'Release hold', style: 'destructive', onPress: () => { void Promise.resolve(onCancelBooking(row.id)).then(() => Alert.alert('Hold released', 'The unpaid reservation has been cancelled.')).catch((error) => Alert.alert('Unable to release hold', error instanceof Error ? error.message : 'Please try again.')); } }])} style={{ flex: 1 }} /> : null}
+          {tab === 'Upcoming' && row.status === 'pending_payment' && remoteMode && onCancelBooking ? <PrimaryButton title="Release unpaid hold" secondary onPress={() => Alert.alert('Release this reservation?', 'This will cancel the unpaid hold and return the room units to availability.', [{ text: 'Keep hold', style: 'cancel' }, { text: 'Release hold', style: 'destructive', onPress: () => { void Promise.resolve(onCancelBooking(row.id)).then(() => Alert.alert('Hold released', 'The unpaid reservation has been cancelled.')).catch((error) => Alert.alert('Unable to release hold', userFacingError(error, 'We could not release this reservation. Please try again.'))); } }])} style={{ flex: 1 }} /> : null}
           {tab === 'Upcoming' ? <PrimaryButton title="Property" secondary onPress={() => { const match = availableProperties.find((item) => item.id === (row as any).propertyId || item.name === row.propertyName); if (match) onSelectProperty(match); navigate('property'); }} style={{ flex: 1 }} /> : null}
         </View>
       </SurfaceCard>)}
@@ -928,7 +1006,7 @@ export function AccountMenuScreen({ title, navigate, goBack, userName = 'Benedic
   const [saving, setSaving] = useState(false);
   let body: React.ReactNode;
   if (title === 'Personal details') {
-    body = <><InputField label="Full name" value={name} onChangeText={setName} icon="person-outline" /><InputField label="Email address" value={email} onChangeText={setEmail} icon="mail-outline" editable={false} /><InputField label="Phone number" value={phone} onChangeText={setPhone} icon="call-outline" keyboardType="phone-pad" /><PrimaryButton title={saving ? 'Saving...' : 'Save changes'} loading={saving} onPress={() => { setSaving(true); Promise.resolve(onSaveProfile?.(name, phone)).then(() => Alert.alert('Profile updated', 'Your profile details have been saved.')).catch((error) => Alert.alert('Unable to save profile', error instanceof Error ? error.message : 'Please try again.')).finally(() => setSaving(false)); }} /></>;
+    body = <><InputField label="Full name" value={name} onChangeText={setName} icon="person-outline" /><InputField label="Email address" value={email} onChangeText={setEmail} icon="mail-outline" editable={false} /><InputField label="Phone number" value={phone} onChangeText={setPhone} icon="call-outline" keyboardType="phone-pad" /><PrimaryButton title={saving ? 'Saving...' : 'Save changes'} loading={saving} onPress={() => { setSaving(true); Promise.resolve(onSaveProfile?.(name, phone)).then(() => Alert.alert('Profile updated', 'Your profile details have been saved.')).catch((error) => Alert.alert('Unable to save profile', userFacingError(error, 'We could not save your profile. Please try again.'))).finally(() => setSaving(false)); }} /></>;
   } else if (title === 'Travel history') {
     body = <>{remoteMode ? (remoteStays.length ? remoteStays.map((stay) => <SurfaceCard key={String(stay.id)} style={{ marginBottom: 10 }}><View style={styles.costRow}><AppText size={12} weight="700">{String(stay.property_name || 'BookInn property')}</AppText><AppText size={10} color={theme.colors.primaryDark}>{String(stay.status || '').replaceAll('_', ' ')}</AppText></View><AppText size={11} color={theme.colors.muted}>{String(stay.check_in || '')} – {String(stay.check_out || '')}</AppText><AppText size={10} color={theme.colors.muted}>{String(stay.room_type || '')} · {stay.total_amount ? `₵${Number(stay.total_amount).toLocaleString()}` : ''}</AppText></SurfaceCard>) : <SurfaceCard><AppText size={11} color={theme.colors.muted}>Your completed and past reservations will appear here after you stay.</AppText></SurfaceCard>) : <SurfaceCard><View style={styles.costRow}><AppText size={12} weight="700">Zolindia Vine</AppText><AppText size={10} color={theme.colors.primaryDark}>Completed</AppText></View><AppText size={11} color={theme.colors.muted}>Tema · March 12–16, 2026</AppText><Divider /><View style={styles.costRow}><AppText size={12} weight="700">Sena Hotel</AppText><AppText size={10} color={theme.colors.primaryDark}>Completed</AppText></View><AppText size={11} color={theme.colors.muted}>Tema · January 08–10, 2026</AppText></SurfaceCard>}</>;
   } else if (title === 'General settings') {
@@ -983,6 +1061,7 @@ export const guestBottomTabs = (active: 'home' | 'bookmarks' | 'bookings' | 'pro
 const styles = StyleSheet.create({
   stickyHomeHeader: { paddingHorizontal: 18, paddingTop: 10, backgroundColor: '#FCFDFC', zIndex: 20, borderBottomWidth: 1, borderBottomColor: '#EFF3F0' },
   homeFeed: { paddingHorizontal: 18, paddingTop: 7 },
+  homeStatusBanner: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 13, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#FFF5F3', borderRadius: 12, borderWidth: 1, borderColor: '#F5D9D4' },
   notificationButtonBare: { width: 36, height: 42, alignItems: 'center', justifyContent: 'center', position: 'relative' },
   notificationCount: { position: 'absolute', top: 2, right: 0, minWidth: 17, height: 17, paddingHorizontal: 4, borderRadius: 9, backgroundColor: theme.colors.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#FFFFFF' },
   rememberCheck: { width: 12, height: 12, borderWidth: 1, borderColor: '#B9C3BE', borderRadius: 3 },

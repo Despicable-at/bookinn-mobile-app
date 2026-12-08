@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  ActivityIndicator,
   Animated,
+  KeyboardAvoidingView,
   Image,
   Modal,
   Pressable,
+  Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -17,9 +21,11 @@ import { theme } from '../theme';
 import { properties } from '../data';
 import type { HostApplication, HostApplicationStatus, Property, RoomPricePeriod, RoomType, ScreenName, UserRole } from '../types';
 import { ApiClientError, bookinnApi, isBackendMode } from '../services/api';
+import { userFacingError } from '../errorMessages';
 import {
   AppText,
   Chip,
+  MessageRowSkeleton,
   Divider,
   InputField,
   PageFooterSpace,
@@ -53,6 +59,8 @@ export type HostProps = {
   onSignOut?: () => void | Promise<void>;
   hostApplications?: HostApplication[];
   onResolveHostApplication?: (id: string, status: HostApplicationStatus) => void;
+  initialConversationId?: string | null;
+  onInitialConversationHandled?: () => void;
 };
 
 export function HostDashboardScreen({ navigate, currentRole, userName, hostApplications, availableProperties, onNewListing }: HostProps) {
@@ -242,7 +250,7 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, onUpdat
       setMapSuggestions(result.results || []);
       if (!(result.results || []).length) Alert.alert('No location found', 'Try a nearby town, community, landmark or street name.');
     } catch (error) {
-      Alert.alert('Location search unavailable', error instanceof Error ? error.message : 'Please try again later.');
+      Alert.alert('Location search unavailable', userFacingError(error, 'We could not search that location. Please try again later.'));
     } finally { setSearchingMap(false); }
   };
   const chooseMapSuggestion = (suggestion: any) => {
@@ -305,7 +313,7 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, onUpdat
       setCreated(true);
       Alert.alert(editingProperty ? 'Listing updated' : 'Listing created', `${nextProperty.name} ${editingProperty ? 'has been updated' : 'has been added'} with ${roomTypes.length} room type${roomTypes.length === 1 ? '' : 's'}.`, [{ text: 'View listings', onPress: () => navigate('hostListings') }]);
     } catch (error) {
-      Alert.alert('Unable to create listing', error instanceof Error ? error.message : 'Please check the information and try again.');
+      Alert.alert('Unable to create listing', userFacingError(error, 'We could not save your listing. Please check the information and try again.'));
     } finally { setSaving(false); }
   };
   return (
@@ -372,15 +380,57 @@ export function CreateListingScreen({ navigate, goBack, onCreateListing, onUpdat
   );
 }
 
-export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }: HostProps) {
+type RemoteChatMessage = {
+  id: string;
+  sender_id: string;
+  body: string;
+  created_at?: string;
+  pending?: boolean;
+};
+
+function AnimatedChatBubble({ item, mine }: { item: RemoteChatMessage; mine: boolean }) {
+  const entrance = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.spring(entrance, { toValue: 1, speed: 20, bounciness: 4, useNativeDriver: true }).start();
+    return () => entrance.stopAnimation();
+  }, [entrance]);
+  const timestamp = item.created_at
+    ? new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : '';
+  return (
+    <Animated.View style={{
+      alignSelf: mine ? 'flex-end' : 'flex-start',
+      maxWidth: '84%',
+      opacity: entrance,
+      transform: [
+        { translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) },
+        { scale: entrance.interpolate({ inputRange: [0, 1], outputRange: [0.975, 1] }) },
+      ],
+    }}>
+      <View style={[styles.chatBubble, mine ? styles.chatBubbleMine : styles.chatBubbleIncoming]}>
+        <AppText size={13} color={theme.colors.ink} style={{ lineHeight: 19 }}>{item.body}</AppText>
+        <View style={styles.chatBubbleMeta}>
+          <AppText size={9} color={mine ? '#477D61' : theme.colors.muted}>{timestamp}</AppText>
+          {mine ? <Ionicons name={item.pending ? 'time-outline' : 'checkmark-done'} size={13} color={item.pending ? theme.colors.muted : '#477D61'} /> : null}
+        </View>
+      </View>
+    </Animated.View>
+  );
+}
+
+export function MessagesScreen({ navigate, goBack, currentRole, currentUserId, initialConversationId, onInitialConversationHandled }: HostProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [sent, setSent] = useState<string[]>([]);
   const [conversations, setConversations] = useState<any[]>([]);
-  const [messages, setMessages] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [messages, setMessages] = useState<RemoteChatMessage[]>([]);
+  const [loadingInbox, setLoadingInbox] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [sending, setSending] = useState(false);
   const [remoteError, setRemoteError] = useState('');
   const [requiresSignIn, setRequiresSignIn] = useState(false);
+  const messageScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
   const hasBottomTabs = currentRole === 'host' || currentRole === 'admin';
   const hasRemoteAccount = Boolean(currentUserId && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(currentUserId));
   const contacts = [
@@ -391,7 +441,8 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
     { id: 'john-doe', name: 'John Doe', msg: 'I would like to change my check-in date.', time: 'Yesterday', initial: 'J', tint: '#D9B9A1' },
     { id: 'martha-o', name: 'Martha O.', msg: 'Thank you. I will send the details shortly.', time: 'Yesterday', initial: 'M', tint: '#E6B5CD' },
   ];
-  const loadConversations = useCallback(async () => {
+
+  const loadConversations = useCallback(async (isPullToRefresh = false) => {
     if (!isBackendMode()) return;
     if (!hasRemoteAccount) {
       setRequiresSignIn(true);
@@ -399,107 +450,213 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
       setConversations([]);
       return;
     }
-
-    setLoading(true);
+    if (isPullToRefresh) setRefreshing(true);
+    else setLoadingInbox(true);
     setRemoteError('');
     setRequiresSignIn(false);
     try {
-      // The API client handles bearer-token refresh for this protected request.
-      // Avoid a separate /auth/me preflight that can race with other startup calls.
       const result = await bookinnApi.messages.conversations() as any;
-      setConversations(result.conversations || []);
+      setConversations(Array.isArray(result.conversations) ? result.conversations : []);
     } catch (error) {
-      if (error instanceof ApiClientError && error.status === 401) {
-        setRequiresSignIn(true);
-        setRemoteError('Your sign-in session has expired. Please sign in again to view your messages.');
-        setConversations([]);
-      } else {
-        setRemoteError('We could not load your messages right now. Please check your connection and try again.');
-      }
+      const needsAuth = error instanceof ApiClientError && error.status === 401;
+      setRequiresSignIn(needsAuth);
+      setRemoteError(needsAuth
+        ? 'Your session needs attention. Sign in again to continue.'
+        : userFacingError(error, 'We could not load your conversations. Pull down to try again.'));
     } finally {
-      setLoading(false);
+      setLoadingInbox(false);
+      setRefreshing(false);
     }
   }, [currentUserId, hasRemoteAccount]);
 
   useEffect(() => { void loadConversations(); }, [loadConversations]);
+
+  useEffect(() => {
+    if (!initialConversationId) return;
+    setSelected(initialConversationId);
+    onInitialConversationHandled?.();
+  }, [initialConversationId]);
+
+  const loadSelectedMessages = useCallback(async (conversationId: string) => {
+    if (!isBackendMode()) return;
+    setLoadingMessages(true);
+    setRemoteError('');
+    try {
+      const result = await bookinnApi.messages.list(conversationId) as any;
+      setMessages(Array.isArray(result.messages) ? result.messages : []);
+      void bookinnApi.messages.markRead(conversationId).catch(() => undefined);
+    } catch (error) {
+      const needsAuth = error instanceof ApiClientError && error.status === 401;
+      setRequiresSignIn(needsAuth);
+      setRemoteError(needsAuth
+        ? 'Your session needs attention. Sign in again to view this conversation.'
+        : userFacingError(error, 'This conversation could not be loaded. Please try again.'));
+    } finally {
+      setLoadingMessages(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!selected || !isBackendMode()) return;
-    let active = true;
-    setLoading(true);
-    setRemoteError('');
-    void bookinnApi.messages.list(selected).then((result: any) => { if (active) setMessages(result.messages || []); })
-      .catch((error) => { if (active) { if (error instanceof ApiClientError && error.status === 401) { setRequiresSignIn(true); setRemoteError('Your session has expired. Please sign in again.'); } else setRemoteError('This conversation could not be loaded. Please try again.'); } })
-      .finally(() => { if (active) setLoading(false); });
-    void bookinnApi.messages.markRead(selected).catch(() => {});
-    return () => { active = false; };
-  }, [selected]);
+    void loadSelectedMessages(selected);
+  }, [selected, loadSelectedMessages]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const frame = requestAnimationFrame(() => messageScroll.current?.scrollToEnd({ animated: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [selected, messages.length, loadingMessages]);
+
   const retrySelectedConversation = async () => {
-    if (!selected || !isBackendMode()) return;
-    setLoading(true);
-    setRemoteError('');
-    setRequiresSignIn(false);
-    try {
-      const result = await bookinnApi.messages.list(selected) as any;
-      setMessages(result.messages || []);
-    } catch (error) {
-      if (error instanceof ApiClientError && error.status === 401) {
-        setRequiresSignIn(true);
-        setRemoteError('Your sign-in session has expired. Please sign in again.');
-      } else {
-        setRemoteError('This conversation could not be loaded. Please try again.');
-      }
-    } finally {
-      setLoading(false);
-    }
+    if (selected) await loadSelectedMessages(selected);
   };
 
   const sendMessage = async () => {
-    const body = message.trim(); if (!body) return;
-    if (isBackendMode() && selected) {
-      setLoading(true);
-      try {
-        const result = await bookinnApi.messages.send(selected, body) as any;
-        setMessages((old) => [...old, result.message]); setMessage('');
-        void loadConversations();
-      } catch (error) { const needsAuth = error instanceof ApiClientError && error.status === 401; Alert.alert(needsAuth ? 'Sign-in required' : 'Message not sent', needsAuth ? 'Your session has expired. Please sign in again.' : 'We could not send your message. Please try again.', needsAuth ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Sign in', onPress: () => navigate('signin') }] : [{ text: 'OK' }]); }
-      finally { setLoading(false); }
-    } else { setSent((old) => [...old, body]); setMessage(''); }
+    const body = message.trim();
+    if (!body || sending) return;
+    if (!isBackendMode() || !selected) {
+      setSent((old) => [...old, body]);
+      setMessage('');
+      return;
+    }
+    const temporaryId = `local-${Date.now()}`;
+    const optimistic: RemoteChatMessage = {
+      id: temporaryId,
+      sender_id: currentUserId || '',
+      body,
+      created_at: new Date().toISOString(),
+      pending: true,
+    };
+    setMessages((old) => [...old, optimistic]);
+    setMessage('');
+    setSending(true);
+    try {
+      const result = await bookinnApi.messages.send(selected, body) as any;
+      setMessages((old) => old.map((item) => item.id === temporaryId ? result.message : item));
+      void loadConversations();
+    } catch (error) {
+      setMessages((old) => old.filter((item) => item.id !== temporaryId));
+      setMessage(body);
+      const needsAuth = error instanceof ApiClientError && error.status === 401;
+      setRequiresSignIn(needsAuth);
+      setRemoteError(needsAuth
+        ? 'Your session needs attention. Sign in again to send this message.'
+        : userFacingError(error, 'Your message could not be sent. Please try again.'));
+    } finally {
+      setSending(false);
+    }
   };
+
+  const remoteContacts = conversations.map((item) => {
+    const participant = item.participants?.[0];
+    const name = participant?.name || item.subject || 'BookInn guest';
+    return {
+      id: item.id,
+      name,
+      msg: item.last_message?.body || 'Start a conversation',
+      time: item.last_message?.createdAt ? new Date(item.last_message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+      initial: name.slice(0, 1).toUpperCase(),
+      tint: '#D7EDE2',
+      unread: Number(item.unread_count || 0),
+    };
+  });
+  const displayContacts = isBackendMode() ? remoteContacts : contacts;
+
   if (selected) {
     const conversation = conversations.find((item) => item.id === selected);
     const remoteName = conversation?.participants?.[0]?.name || conversation?.subject || 'Conversation';
-    const user = contacts.find((c) => c.id === selected) ?? contacts[0];
+    const demoContact = contacts.find((item) => item.id === selected) || contacts[0];
     return (
-      <ScreenShell scroll={false} contentStyle={{ paddingBottom: hasBottomTabs ? 78 : 8 }}>
-        <TopBar title={isBackendMode() ? remoteName : user.name} titleStyle={{ fontFamily: 'CeraPro-Medium'}} onBack={() => setSelected(null)} right={<Ionicons name="ellipsis-vertical" size={19} color={theme.colors.ink} />} />
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 12, gap: 12 }}>
-          {isBackendMode() ? messages.map((item) => {
-            const mine = item.sender_id === currentUserId;
-            return <View key={item.id} style={[styles.chatBubble, mine && styles.chatBubbleMine]}><AppText size={12} color={theme.colors.inkSoft} style={{fontFamily: 'CeraPro-Medium'}}>{item.body}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5 }}>{item.created_at ? new Date(item.created_at).toLocaleString() : ''}</AppText></View>;
-          }) : <><View style={styles.chatBubble}><AppText size={12} color={theme.colors.inkSoft} style={{fontFamily: 'CeraPro-Medium'}}>{user.msg}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5, fontFamily: 'CeraPro-Medium' }}>{user.time}</AppText></View><View style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12} color={theme.colors.ink} style={{fontFamily: 'CeraPro-Medium'}}>Hello {user.name.split(' ')[0]}, thanks for reaching out. How can I assist?</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5, fontFamily: 'CeraPro-Medium'}}>12:25pm · Sent</AppText></View>{sent.map((item, index) => <View key={index} style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12} style={{fontFamily: 'CeraPro-Medium'}}>{item}</AppText></View>)}</>}
-          {loading ? <AppText size={10} color={theme.colors.muted}>Loading…</AppText> : null}
-          {remoteError ? <View style={{ gap: 8 }}><AppText size={10} color={theme.colors.danger}>{remoteError}</AppText><PrimaryButton title={requiresSignIn ? 'Sign in' : 'Try again'} secondary onPress={() => requiresSignIn ? navigate('signin') : void retrySelectedConversation()} /></View> : null}
-        </ScrollView>
-        <View style={styles.chatComposer}><TextInput value={message} onChangeText={setMessage} placeholder="Write a message..." style={{ flex: 1, fontSize: 13, color: theme.colors.ink }} /><Pressable onPress={() => void sendMessage()} style={styles.sendIcon}><Ionicons name="send" size={17} color="#FFFFFF" /></Pressable></View>
+      <ScreenShell scroll={false} contentStyle={{ paddingBottom: hasBottomTabs ? 76 : 0 }}>
+        <TopBar
+          title={isBackendMode() ? remoteName : demoContact.name}
+          titleStyle={{ fontFamily: 'CeraPro-Medium' }}
+          onBack={() => { setSelected(null); setMessages([]); setRemoteError(''); }}
+          right={<View style={styles.chatSecureBadge}><View style={styles.chatSecureDot} /><AppText size={9} color={theme.colors.primaryDark} weight="700">Chat</AppText></View>}
+        />
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
+          <ScrollView
+            ref={messageScroll}
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingHorizontal: 3, paddingTop: 12, paddingBottom: 18, gap: 9 }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            onContentSizeChange={() => messageScroll.current?.scrollToEnd({ animated: true })}
+          >
+            <View style={styles.chatDatePill}><AppText size={9} color={theme.colors.muted}>Messages are private to this conversation</AppText></View>
+            {isBackendMode() ? messages.map((item) => <AnimatedChatBubble key={item.id} item={item} mine={item.sender_id === currentUserId} />) : <>
+              <AnimatedChatBubble item={{ id: 'demo-in', sender_id: 'other', body: demoContact.msg, created_at: new Date().toISOString() }} mine={false} />
+              <AnimatedChatBubble item={{ id: 'demo-out', sender_id: currentUserId || 'me', body: `Hello ${demoContact.name.split(' ')[0]}, thanks for reaching out. How can I assist?`, created_at: new Date().toISOString() }} mine />
+              {sent.map((body, index) => <AnimatedChatBubble key={`${index}-${body}`} item={{ id: `demo-${index}`, sender_id: currentUserId || 'me', body, created_at: new Date().toISOString() }} mine />)}
+            </>}
+            {loadingMessages && !messages.length ? <View style={{ gap: 10, paddingVertical: 8 }}><MessageRowSkeleton /><MessageRowSkeleton /></View> : null}
+            {remoteError ? <SurfaceCard style={{ padding: 13, gap: 9 }}>
+              <AppText size={11} color={theme.colors.danger}>{remoteError}</AppText>
+              <PrimaryButton title={requiresSignIn ? 'Sign in' : 'Try again'} secondary onPress={() => requiresSignIn ? navigate('signin') : void retrySelectedConversation()} style={{ minHeight: 40 }} />
+            </SurfaceCard> : null}
+          </ScrollView>
+          <View style={styles.chatComposer}>
+            <TextInput
+              value={message}
+              onChangeText={setMessage}
+              placeholder="Write a message…"
+              placeholderTextColor={theme.colors.muted}
+              multiline
+              maxLength={5000}
+              textAlignVertical="center"
+              style={styles.chatComposerInput}
+              editable={!sending}
+            />
+            <Pressable
+              onPress={() => void sendMessage()}
+              disabled={!message.trim() || sending}
+              style={({ pressed }) => [styles.sendIcon, (!message.trim() || sending) && styles.sendIconDisabled, pressed && { transform: [{ scale: 0.95 }] }]}
+              accessibilityRole="button"
+              accessibilityLabel="Send message"
+            >
+              {sending ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Ionicons name="send" size={16} color="#FFFFFF" />}
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
       </ScreenShell>
     );
   }
-  const remoteContacts = conversations.map((item) => ({ id: item.id, name: item.participants?.[0]?.name || item.subject || 'BookInn guest', msg: item.last_message?.body || 'Start a conversation', time: item.last_message?.createdAt ? new Date(item.last_message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '', initial: (item.participants?.[0]?.name || 'B').slice(0, 1), tint: '#FFD56C' }));
-  const displayContacts = isBackendMode() ? remoteContacts : contacts;
+
   return (
-    <ScreenShell bottom={hasBottomTabs}>
-      <TopBar title="Messages" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium'}} right={<Ionicons name="search-outline" size={21} />} />
-      <View style={styles.messageCardList}>
-        {displayContacts.map((c: any) => <Pressable key={c.id} style={styles.messageCard} onPress={() => setSelected(c.id)}>
-          <View style={[styles.contactAvatar, { backgroundColor: c.tint }]}><AppText size={15} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{c.initial}</AppText><View style={styles.onlineDot} /></View>
-          <View style={{ flex: 1, minWidth: 0 }}><AppText size={12} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{c.name}</AppText><AppText size={10} color={theme.colors.muted} numberOfLines={1} style={{fontFamily: 'CeraPro-Medium'}}>{c.msg}</AppText></View>
-          <AppText size={8} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>{c.time}</AppText>
-          {Number((conversations.find((item) => item.id === c.id) || {}).unread_count || 0) > 0 ? <View style={styles.unreadMark} /> : null}
-        </Pressable>)}
-      </View>
-      {loading ? <AppText size={10} color={theme.colors.muted} style={{ marginTop: 10 }}>Loading messages…</AppText> : null}
-      {remoteError ? <SurfaceCard style={{ padding: 14, marginTop: 12, gap: 10 }}><AppText size={11} color={theme.colors.danger}>{remoteError}</AppText><PrimaryButton title={requiresSignIn ? 'Sign in' : 'Try again'} secondary onPress={() => requiresSignIn ? navigate('signin') : void loadConversations()} /></SurfaceCard> : null}
-      {!displayContacts.length && !loading && !remoteError ? <SurfaceCard style={{ padding: 16, marginTop: 12 }}><AppText size={12} color={theme.colors.muted}>No conversations yet. Guest enquiries sent from your listings will appear here.</AppText></SurfaceCard> : null}
+    <ScreenShell scroll={false} contentStyle={{ paddingBottom: hasBottomTabs ? 76 : 0 }}>
+      <TopBar title="Messages" onBack={goBack} titleStyle={{ fontFamily: 'CeraPro-Medium' }} right={<Ionicons name="chatbubbles-outline" size={21} color={theme.colors.ink} />} />
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 20 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void loadConversations(true)} tintColor={theme.colors.primaryDark} colors={[theme.colors.primaryDark]} />}
+        showsVerticalScrollIndicator={false}
+      >
+        {loadingInbox && !displayContacts.length ? <View style={{ gap: 2 }}>{Array.from({ length: 5 }).map((_, index) => <MessageRowSkeleton key={index} />)}</View> : null}
+        {displayContacts.map((contact: any) => (
+          <Pressable key={contact.id} style={({ pressed }) => [styles.messageCard, pressed && { opacity: 0.8, transform: [{ scale: 0.995 }] }]} onPress={() => setSelected(contact.id)}>
+            <View style={[styles.contactAvatar, { backgroundColor: contact.tint }]}>
+              <AppText size={15} weight="800" style={{ fontFamily: 'CeraPro-Medium' }}>{contact.initial}</AppText>
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <AppText size={12} weight="700" style={{ fontFamily: 'CeraPro-Medium' }}>{contact.name}</AppText>
+              <AppText size={10} color={theme.colors.muted} numberOfLines={1}>{contact.msg}</AppText>
+            </View>
+            <View style={{ alignItems: 'flex-end', gap: 7 }}>
+              <AppText size={8} color={theme.colors.muted}>{contact.time}</AppText>
+              {contact.unread > 0 ? <View style={styles.unreadBadge}><AppText size={8} weight="700" color="#FFFFFF">{contact.unread > 9 ? '9+' : contact.unread}</AppText></View> : null}
+            </View>
+          </Pressable>
+        ))}
+        {remoteError ? <SurfaceCard style={{ padding: 14, marginTop: 12, gap: 10 }}>
+          <AppText size={11} color={theme.colors.danger}>{remoteError}</AppText>
+          <PrimaryButton title={requiresSignIn ? 'Sign in' : 'Try again'} secondary onPress={() => requiresSignIn ? navigate('signin') : void loadConversations()} />
+        </SurfaceCard> : null}
+        {!displayContacts.length && !loadingInbox && !remoteError ? <SurfaceCard style={{ padding: 20, marginTop: 12, alignItems: 'center', gap: 8 }}>
+          <View style={styles.messageEmptyIcon}><Ionicons name="chatbubbles-outline" size={25} color={theme.colors.primaryDark} /></View>
+          <AppText size={13} weight="700">Your conversations will appear here</AppText>
+          <AppText size={10} color={theme.colors.muted} center>No messages yet. Contact a property host to start a conversation.</AppText>
+        </SurfaceCard> : null}
+      </ScrollView>
     </ScreenShell>
   );
 }
@@ -519,7 +676,7 @@ export function AdminUsersScreen({ goBack }: HostProps) {
       {users.map((user, index) => <SurfaceCard key={user.email} style={{ marginBottom: 10, padding: 12 }}>
         <View style={styles.adminUserRow}><View style={styles.userCircle}><AppText size={13} weight="800" style={{fontFamily: 'CeraPro-Medium'}}>{user.name.slice(0, 1)}</AppText></View><View style={{ flex: 1 }}><AppText size={13} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{user.name}</AppText><AppText size={10} color={theme.colors.muted}>{user.email}</AppText></View><View style={[styles.roleBadge, { backgroundColor: user.role === 'Admin' ? '#FFF2D2' : user.role === 'Host' ? '#EEF2FF' : theme.colors.primaryPale }]}><AppText size={9} weight="700" style={{fontFamily: 'CeraPro-Medium'}}>{user.role}</AppText></View></View>
         <Divider />
-        <View style={styles.adminUserFoot}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Account access</AppText><Pressable onPress={() => { const nextState = user.active ? 'suspended' : 'active'; if (isBackendMode() && (user as any).id) void bookinnApi.admin.setUserState((user as any).id, nextState).then(() => setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u))).catch((error) => Alert.alert('Unable to update account', error.message)); else setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u)); }} style={[styles.fakeSwitch, user.active && styles.fakeSwitchOn]}><View style={[styles.fakeSwitchKnob, user.active && styles.fakeSwitchKnobOn]} /></Pressable><AppText size={10} weight="700" color={user.active ? theme.colors.primaryDark : theme.colors.danger} style={{fontFamily: 'CeraPro-Medium'}}>{user.active ? 'Active' : 'Suspended'}</AppText></View>
+        <View style={styles.adminUserFoot}><AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Account access</AppText><Pressable onPress={() => { const nextState = user.active ? 'suspended' : 'active'; if (isBackendMode() && (user as any).id) void bookinnApi.admin.setUserState((user as any).id, nextState).then(() => setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u))).catch((error) => Alert.alert('Unable to update account', userFacingError(error, 'We could not update this account. Please try again.'))); else setUsers((old) => old.map((u, i) => i === index ? { ...u, active: !u.active } : u)); }} style={[styles.fakeSwitch, user.active && styles.fakeSwitchOn]}><View style={[styles.fakeSwitchKnob, user.active && styles.fakeSwitchKnobOn]} /></Pressable><AppText size={10} weight="700" color={user.active ? theme.colors.primaryDark : theme.colors.danger} style={{fontFamily: 'CeraPro-Medium'}}>{user.active ? 'Active' : 'Suspended'}</AppText></View>
       </SurfaceCard>)}
       <AppText size={10} color={theme.colors.muted} style={{fontFamily: 'CeraPro-Medium'}}>Production role changes and account suspension must be verified and enforced by the backend.</AppText>
       <PageFooterSpace />
@@ -536,7 +693,7 @@ export function AdminApprovalsScreen({ goBack, hostApplications = [], onResolveH
     try {
       await onResolveHostApplication?.(id, status);
       Alert.alert(status === 'Approved' ? 'Host application approved' : 'Application rejected', status === 'Approved' ? 'The applicant has been approved. If they did not already have an account, an activation email will be sent.' : 'The applicant has been marked as rejected.');
-    } catch (error) { Alert.alert('Unable to update application', error instanceof Error ? error.message : 'Please try again.'); }
+    } catch (error) { Alert.alert('Unable to update application', userFacingError(error, 'We could not update this application. Please try again.')); }
     finally { setProcessingId(null); }
   };
   return (
@@ -678,7 +835,7 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
       if (isBackendMode()) await bookinnApi.auth.updateProfile({ name: name.trim(), phone: phone.trim() || null });
       setSavedProfile(true);
       Alert.alert('Profile saved', isBackendMode() ? 'Your profile has been updated.' : 'Your demo profile has been updated locally.');
-    } catch (error) { Alert.alert('Unable to save profile', error instanceof Error ? error.message : 'Please try again.'); }
+    } catch (error) { Alert.alert('Unable to save profile', userFacingError(error, 'We could not save your profile. Please try again.')); }
     finally { setBusy(false); }
   };
   const requestCode = async () => {
@@ -691,7 +848,7 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
       } else message += ' Demo verification code: 246810.';
       setEmailCodeStep('code'); setEmailCode('');
       Alert.alert('Verification email requested', message);
-    } catch (error) { setPasswordError(error instanceof Error ? error.message : 'Could not send the verification code.'); }
+    } catch (error) { setPasswordError(userFacingError(error, 'We could not send the verification code. Please try again.')); }
     finally { setBusy(false); }
   };
   const verifyCode = () => {
@@ -708,7 +865,7 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
       if (isBackendMode()) await bookinnApi.auth.confirmPasswordChange(emailCode.trim(), newPassword);
       setEmailCodeStep('idle'); setNewPassword(''); setConfirmPassword(''); setEmailCode(''); setPasswordError('');
       Alert.alert('Password updated', isBackendMode() ? 'Your password has changed. Please sign in again.' : 'The demo password-change flow is complete.');
-    } catch (error) { setPasswordError(error instanceof Error ? error.message : 'The password could not be changed.'); }
+    } catch (error) { setPasswordError(userFacingError(error, 'Your password could not be changed. Please try again.')); }
     finally { setBusy(false); }
   };
   const saveMomo = async () => {
@@ -723,7 +880,7 @@ export function HostProfileScreen({ goBack, userName, userEmail = 'host@bookinn.
       } else setSavedMomo({ network: momoNetwork, name: momoName.trim(), last4: momoNumber.replace(/\D/g, '').slice(-4) });
       Alert.alert('Payout preference saved', isBackendMode() ? 'Your Mobile Money preference has been saved to BookInn. Actual transfers are disabled in the current free setup.' : 'Your Mobile Money payout details have been saved locally for this demo.');
       setMomoNumber('');
-    } catch (error) { Alert.alert('Unable to save payout account', error instanceof Error ? error.message : 'Please try again.'); }
+    } catch (error) { Alert.alert('Unable to save payout account', userFacingError(error, 'We could not save your payout account. Please try again.')); }
     finally { setBusy(false); }
   };
   return (
@@ -828,11 +985,20 @@ const styles = StyleSheet.create({
   descriptionBox: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, padding: 13 },
   messageSearch: { height: 43, backgroundColor: '#FFFFFF', borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, marginBottom: 17 },
   messageRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
+  messageEmptyIcon: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.primaryPale, marginBottom: 5 },
   contactAvatar: { width: 43, height: 43, borderRadius: 22, alignItems: 'center', justifyContent: 'center', position: 'relative' },
   onlineDot: { position: 'absolute', bottom: 1, right: 0, width: 10, height: 10, borderRadius: 5, backgroundColor: theme.colors.primary, borderWidth: 2, borderColor: '#FFFFFF' },
-  chatBubble: { maxWidth: '82%', alignSelf: 'flex-start', padding: 12, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: theme.colors.border },
-  chatBubbleMine: { alignSelf: 'flex-end', backgroundColor: theme.colors.primaryPale, borderColor: '#D6F3E3' },
-  chatComposer: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 30, paddingLeft: 16, paddingRight: 5, minHeight: 48, marginTop: 8 },
+  chatSecureBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: theme.colors.primaryPale, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 99 },
+  chatSecureDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.primaryDark },
+  chatDatePill: { alignSelf: 'center', backgroundColor: '#EEF4F0', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, marginBottom: 5 },
+  chatBubbleMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, marginTop: 4 },
+  chatBubbleIncoming: { alignSelf: 'flex-start', borderBottomLeftRadius: 5 },
+  chatBubbleMine: { alignSelf: 'flex-end', borderBottomRightRadius: 5, backgroundColor: '#DDF5E8', borderColor: '#CDEBD9' },
+  chatComposerInput: { flex: 1, minHeight: 42, maxHeight: 112, paddingVertical: 10, paddingHorizontal: 13, backgroundColor: '#F4F7F5', borderRadius: 20, fontSize: 13, color: theme.colors.ink },
+  sendIconDisabled: { opacity: 0.46 },
+  unreadBadge: { minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.primaryDark },
+  chatBubble: { maxWidth: '100%', alignSelf: 'flex-start', paddingHorizontal: 13, paddingVertical: 9, borderRadius: 17, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E7EEE9' },
+  chatComposer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 27, padding: 5, minHeight: 52, marginTop: 8, marginBottom: 8 },
   sendIcon: { width: 37, height: 37, borderRadius: 20, backgroundColor: theme.colors.primary, alignItems: 'center', justifyContent: 'center' },
   performanceRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginVertical: 8 },
   performanceTrack: { flex: 1, height: 8, backgroundColor: '#EDF3EF', borderRadius: 8, overflow: 'hidden' },

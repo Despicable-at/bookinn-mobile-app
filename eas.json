@@ -1,0 +1,28 @@
+{
+  "cli": {
+    "appVersionSource": "local",
+    "promptToConfigurePushNotifications": true
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "channel": "preview",
+      "env": {
+        "EXPO_PUBLIC_BACKEND_MODE": "api",
+        "EXPO_PUBLIC_API_URL": "https://bookinn-api.vercel.app/api/v1",
+        "EXPO_PUBLIC_ENABLE_PAYMENTS": "false",
+        "EXPO_PUBLIC_ENABLE_PUSH": "true"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "channel": "production",
+      "env": {
+        "EXPO_PUBLIC_BACKEND_MODE": "api",
+        "EXPO_PUBLIC_API_URL": "https://bookinn-api.vercel.app/api/v1",
+        "EXPO_PUBLIC_ENABLE_PAYMENTS": "false",
+        "EXPO_PUBLIC_ENABLE_PUSH": "true"
+      }
+    }
+  }
+}
