@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -16,7 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { theme } from '../theme';
 import { properties } from '../data';
 import type { HostApplication, HostApplicationStatus, Property, RoomPricePeriod, RoomType, ScreenName, UserRole } from '../types';
-import { bookinnApi, isBackendMode } from '../services/api';
+import { ApiClientError, bookinnApi, isBackendMode } from '../services/api';
 import {
   AppText,
   Chip,
@@ -380,7 +380,9 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
   const [messages, setMessages] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [remoteError, setRemoteError] = useState('');
+  const [requiresSignIn, setRequiresSignIn] = useState(false);
   const hasBottomTabs = currentRole === 'host' || currentRole === 'admin';
+  const hasRemoteAccount = Boolean(currentUserId && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(currentUserId));
   const contacts = [
     { id: 'louise-booking', name: 'Louise Vuitton', msg: 'How much do you charge per night?', time: '12:21pm', initial: 'L', tint: '#FFD56C' },
     { id: 'louise-availability', name: 'Louise Vuitton', msg: 'Is the apartment available this weekend?', time: '12:21pm', initial: 'L', tint: '#E6C96A' },
@@ -389,24 +391,74 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
     { id: 'john-doe', name: 'John Doe', msg: 'I would like to change my check-in date.', time: 'Yesterday', initial: 'J', tint: '#D9B9A1' },
     { id: 'martha-o', name: 'Martha O.', msg: 'Thank you. I will send the details shortly.', time: 'Yesterday', initial: 'M', tint: '#E6B5CD' },
   ];
-  const loadConversations = async () => {
+  const loadConversations = useCallback(async () => {
     if (!isBackendMode()) return;
-    setLoading(true); setRemoteError('');
-    try { const result = await bookinnApi.messages.conversations() as any; setConversations(result.conversations || []); }
-    catch (error) { setRemoteError(error instanceof Error ? error.message : 'Messages could not be loaded.'); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { void loadConversations(); }, []);
+    if (!hasRemoteAccount) {
+      setRequiresSignIn(true);
+      setRemoteError('Sign in to your BookInn account to view your messages.');
+      setConversations([]);
+      return;
+    }
+
+    setLoading(true);
+    setRemoteError('');
+    setRequiresSignIn(false);
+    try {
+      // /auth/me refreshes an expired access token using the stored refresh token.
+      // Do this before loading the protected messages endpoint.
+      const session = await bookinnApi.auth.me();
+      if (session.user.id !== currentUserId) {
+        throw new ApiClientError(401, { code: 'SESSION_MISMATCH', message: 'Your sign-in session has changed.' });
+      }
+      const result = await bookinnApi.messages.conversations() as any;
+      setConversations(result.conversations || []);
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 401) {
+        setRequiresSignIn(true);
+        setRemoteError('Your sign-in session has expired. Please sign in again to view your messages.');
+        setConversations([]);
+      } else {
+        setRemoteError('We could not load your messages right now. Please check your connection and try again.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [currentUserId, hasRemoteAccount]);
+
+  useEffect(() => { void loadConversations(); }, [loadConversations]);
   useEffect(() => {
     if (!selected || !isBackendMode()) return;
     let active = true;
     setLoading(true);
+    setRemoteError('');
     void bookinnApi.messages.list(selected).then((result: any) => { if (active) setMessages(result.messages || []); })
-      .catch((error) => { if (active) setRemoteError(error instanceof Error ? error.message : 'Conversation could not be loaded.'); })
+      .catch((error) => { if (active) { if (error instanceof ApiClientError && error.status === 401) { setRequiresSignIn(true); setRemoteError('Your session has expired. Please sign in again.'); } else setRemoteError('This conversation could not be loaded. Please try again.'); } })
       .finally(() => { if (active) setLoading(false); });
     void bookinnApi.messages.markRead(selected).catch(() => {});
     return () => { active = false; };
   }, [selected]);
+  const retrySelectedConversation = async () => {
+    if (!selected || !isBackendMode()) return;
+    setLoading(true);
+    setRemoteError('');
+    setRequiresSignIn(false);
+    try {
+      const session = await bookinnApi.auth.me();
+      if (session.user.id !== currentUserId) throw new ApiClientError(401, { code: 'SESSION_MISMATCH' });
+      const result = await bookinnApi.messages.list(selected) as any;
+      setMessages(result.messages || []);
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 401) {
+        setRequiresSignIn(true);
+        setRemoteError('Your sign-in session has expired. Please sign in again.');
+      } else {
+        setRemoteError('This conversation could not be loaded. Please try again.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const sendMessage = async () => {
     const body = message.trim(); if (!body) return;
     if (isBackendMode() && selected) {
@@ -415,7 +467,7 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
         const result = await bookinnApi.messages.send(selected, body) as any;
         setMessages((old) => [...old, result.message]); setMessage('');
         void loadConversations();
-      } catch (error) { Alert.alert('Message not sent', error instanceof Error ? error.message : 'Please retry.'); }
+      } catch (error) { const needsAuth = error instanceof ApiClientError && error.status === 401; Alert.alert(needsAuth ? 'Sign-in required' : 'Message not sent', needsAuth ? 'Your session has expired. Please sign in again.' : 'We could not send your message. Please try again.', needsAuth ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Sign in', onPress: () => navigate('signin') }] : [{ text: 'OK' }]); }
       finally { setLoading(false); }
     } else { setSent((old) => [...old, body]); setMessage(''); }
   };
@@ -432,7 +484,7 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
             return <View key={item.id} style={[styles.chatBubble, mine && styles.chatBubbleMine]}><AppText size={12} color={theme.colors.inkSoft} style={{fontFamily: 'CeraPro-Medium'}}>{item.body}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5 }}>{item.created_at ? new Date(item.created_at).toLocaleString() : ''}</AppText></View>;
           }) : <><View style={styles.chatBubble}><AppText size={12} color={theme.colors.inkSoft} style={{fontFamily: 'CeraPro-Medium'}}>{user.msg}</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5, fontFamily: 'CeraPro-Medium' }}>{user.time}</AppText></View><View style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12} color={theme.colors.ink} style={{fontFamily: 'CeraPro-Medium'}}>Hello {user.name.split(' ')[0]}, thanks for reaching out. How can I assist?</AppText><AppText size={9} color={theme.colors.muted} style={{ marginTop: 5, fontFamily: 'CeraPro-Medium'}}>12:25pm · Sent</AppText></View>{sent.map((item, index) => <View key={index} style={[styles.chatBubble, styles.chatBubbleMine]}><AppText size={12} style={{fontFamily: 'CeraPro-Medium'}}>{item}</AppText></View>)}</>}
           {loading ? <AppText size={10} color={theme.colors.muted}>Loading…</AppText> : null}
-          {remoteError ? <AppText size={10} color={theme.colors.danger}>{remoteError}</AppText> : null}
+          {remoteError ? <View style={{ gap: 8 }}><AppText size={10} color={theme.colors.danger}>{remoteError}</AppText><PrimaryButton title={requiresSignIn ? 'Sign in' : 'Try again'} secondary onPress={() => requiresSignIn ? navigate('signin') : void retrySelectedConversation()} /></View> : null}
         </ScrollView>
         <View style={styles.chatComposer}><TextInput value={message} onChangeText={setMessage} placeholder="Write a message..." style={{ flex: 1, fontSize: 13, color: theme.colors.ink }} /><Pressable onPress={() => void sendMessage()} style={styles.sendIcon}><Ionicons name="send" size={17} color="#FFFFFF" /></Pressable></View>
       </ScreenShell>
@@ -452,8 +504,8 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
         </Pressable>)}
       </View>
       {loading ? <AppText size={10} color={theme.colors.muted} style={{ marginTop: 10 }}>Loading messages…</AppText> : null}
-      {remoteError ? <AppText size={10} color={theme.colors.danger} style={{ marginTop: 10 }}>{remoteError}</AppText> : null}
-      {!displayContacts.length && !loading ? <SurfaceCard style={{ padding: 16, marginTop: 12 }}><AppText size={12} color={theme.colors.muted}>No conversations yet. Guest enquiries sent from your listings will appear here.</AppText></SurfaceCard> : null}
+      {remoteError ? <SurfaceCard style={{ padding: 14, marginTop: 12, gap: 10 }}><AppText size={11} color={theme.colors.danger}>{remoteError}</AppText><PrimaryButton title={requiresSignIn ? 'Sign in' : 'Try again'} secondary onPress={() => requiresSignIn ? navigate('signin') : void loadConversations()} /></SurfaceCard> : null}
+      {!displayContacts.length && !loading && !remoteError ? <SurfaceCard style={{ padding: 16, marginTop: 12 }}><AppText size={12} color={theme.colors.muted}>No conversations yet. Guest enquiries sent from your listings will appear here.</AppText></SurfaceCard> : null}
     </ScreenShell>
   );
 }

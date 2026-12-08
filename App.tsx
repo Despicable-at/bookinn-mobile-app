@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View, StatusBar, Linking } from 'react-native';
+import { Alert, Pressable, StyleSheet, View, StatusBar, Linking } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,7 +7,7 @@ import { theme } from './src/theme';
 import { initialHostApplications, properties } from './src/data';
 import type { BookingDetails, HostApplicationStatus, Property, ScreenName, SearchFilters, UserRole } from './src/types';
 import { activateApprovedHostRemote, backendModeEnabled, registerRemote, restoreRemoteSession, signInDemo, signInRemote, signOutRemote, verifyEmailRemote } from './src/services/auth';
-import { bookinnApi, uploadLocalImage, type ApiProperty } from './src/services/api';
+import { ApiClientError, bookinnApi, uploadLocalImage, type ApiProperty } from './src/services/api';
 import { registerForBookInnPush } from './src/services/push';
 import { AppText } from './src/components/UI';
 import {
@@ -496,12 +496,44 @@ export default function App() {
   };
 
   const handleMessageHost = async (selected: Property) => {
-    if (backendModeEnabled()) {
-      await bookinnApi.messages.start({ propertyId: selected.id, message: `Hello, I am interested in ${selected.name}. Please share more information about availability and the room options.` });
+    if (!backendModeEnabled()) {
       navigate('messages');
       return;
     }
-    navigate('messages');
+
+    // The API only allows authenticated guests to start a property enquiry.
+    // Confirm/refresh the session before making the write request.
+    if (!userId || userId.startsWith('demo-')) {
+      Alert.alert('Sign in to message the host', 'Please sign in to your BookInn account before contacting this property host.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Sign in', onPress: () => navigate('signin') },
+      ]);
+      return;
+    }
+
+    try {
+      const session = await bookinnApi.auth.me();
+      if (session.user.id !== userId) {
+        throw new ApiClientError(401, { code: 'SESSION_MISMATCH', message: 'Your sign-in session has changed. Please sign in again.' });
+      }
+      await bookinnApi.messages.start({
+        propertyId: selected.id,
+        message: `Hello, I am interested in ${selected.name}. Please share more information about availability and the room options.`,
+      });
+      navigate('messages');
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 401) {
+        Alert.alert('Sign-in required', 'Your session has expired. Please sign in again to message this host.', [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Sign in', onPress: () => { void handleSignOut().catch(() => {}); } },
+        ]);
+        return;
+      }
+      const message = error instanceof ApiClientError && error.status === 403
+        ? 'This account cannot start a guest enquiry. Please use a guest account.'
+        : 'We could not start your conversation. Please check your connection and try again.';
+      Alert.alert('Unable to message host', message);
+    }
   };
 
   const startBooking = () => {
