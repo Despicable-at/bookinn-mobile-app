@@ -25,20 +25,39 @@ function buildSslConfig() {
     throw new Error('DATABASE_SSL_CA is required when DATABASE_SSL=true.');
   }
 
-  const certificatePath = resolveCertificatePath(env.databaseSslCaPath);
-  if (!fs.existsSync(certificatePath)) {
-    const tried = path.isAbsolute(env.databaseSslCaPath)
-      ? certificatePath
-      : [
-          path.resolve(__dirname, '../../', env.databaseSslCaPath),
-          path.resolve(process.cwd(), env.databaseSslCaPath),
-        ].join(', ');
-    throw new Error(`Supabase SSL certificate not found. DATABASE_SSL_CA=${env.databaseSslCaPath}. Checked: ${tried}`);
+  let ca;
+  const encodedCertificate = String(process.env.DATABASE_SSL_CA_BASE64 || '').replace(/\s/g, '');
+
+  // On Vercel, additional non-code files may not be present in the function
+  // bundle even when they exist in the Git repository. Supplying the public
+  // Supabase root CA as a Base64 environment variable avoids that packaging
+  // dependency. The certificate is still verified by Node/PostgreSQL.
+  if (encodedCertificate) {
+    const isValidBase64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encodedCertificate);
+    if (!isValidBase64) {
+      throw new Error('DATABASE_SSL_CA_BASE64 must be a valid Base64-encoded PEM certificate.');
+    }
+
+    ca = Buffer.from(encodedCertificate, 'base64').toString('utf8');
+  } else {
+    const certificatePath = resolveCertificatePath(env.databaseSslCaPath);
+    if (!fs.existsSync(certificatePath)) {
+      const tried = path.isAbsolute(env.databaseSslCaPath)
+        ? certificatePath
+        : [
+            path.resolve(__dirname, '../../', env.databaseSslCaPath),
+            path.resolve(process.cwd(), env.databaseSslCaPath),
+          ].join(', ');
+      throw new Error(
+        `Supabase SSL certificate not found. Set DATABASE_SSL_CA_BASE64 in Vercel, or make DATABASE_SSL_CA available at one of: ${tried}`
+      );
+    }
+
+    ca = fs.readFileSync(certificatePath, 'utf8');
   }
 
-  const ca = fs.readFileSync(certificatePath, 'utf8');
-  if (!ca.includes('-----BEGIN CERTIFICATE-----')) {
-    throw new Error(`The file configured by DATABASE_SSL_CA is not a valid PEM certificate: ${certificatePath}`);
+  if (!ca.includes('-----BEGIN CERTIFICATE-----') || !ca.includes('-----END CERTIFICATE-----')) {
+    throw new Error('The Supabase SSL CA configuration must contain a valid PEM certificate.');
   }
 
   return {
