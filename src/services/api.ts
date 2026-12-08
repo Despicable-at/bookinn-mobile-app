@@ -18,8 +18,15 @@ export class ApiClientError extends Error {
   }
 }
 
+// Keep both tokens in one in-memory session snapshot. This avoids a request
+// reading an access token from one session and a refresh token from another.
 let accessTokenCache: string | null = null;
-let refreshPromise: Promise<boolean> | null = null;
+let refreshTokenCache: string | null = null;
+let authTokensLoaded = false;
+let authStateVersion = 0;
+let tokenReadPromise: Promise<void> | null = null;
+let tokenStoreQueue: Promise<void> = Promise.resolve();
+let refreshPromise: Promise<string | null> | null = null;
 
 export function isApiConfigured(): boolean {
   return Boolean(API_URL);
@@ -29,26 +36,74 @@ export function isBackendMode(): boolean {
   return process.env.EXPO_PUBLIC_BACKEND_MODE === 'api' && isApiConfigured();
 }
 
+function enqueueTokenStoreMutation(operation: () => Promise<void>): Promise<void> {
+  const next = tokenStoreQueue.then(operation, operation);
+  tokenStoreQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
+
+async function ensureAuthTokensLoaded(): Promise<void> {
+  if (authTokensLoaded) return;
+  if (!tokenReadPromise) {
+    const readVersion = authStateVersion;
+    tokenReadPromise = (async () => {
+      // Wait for any login/logout/refresh write already in progress before
+      // reading SecureStore, otherwise an old read could overwrite newer state.
+      await tokenStoreQueue;
+      const [storedAccess, storedRefresh] = await Promise.all([
+        SecureStore.getItemAsync(ACCESS_TOKEN_KEY),
+        SecureStore.getItemAsync(REFRESH_TOKEN_KEY),
+      ]);
+      if (readVersion === authStateVersion && !authTokensLoaded) {
+        accessTokenCache = storedAccess;
+        refreshTokenCache = storedRefresh;
+        authTokensLoaded = true;
+      }
+    })().finally(() => {
+      tokenReadPromise = null;
+    });
+  }
+  await tokenReadPromise;
+}
+
 export async function saveAuthTokens(accessToken: string, refreshToken: string): Promise<void> {
+  if (!accessToken || !refreshToken) throw new Error('The authentication response did not contain both session tokens.');
+  const writeVersion = ++authStateVersion;
   accessTokenCache = accessToken;
-  await Promise.all([
-    SecureStore.setItemAsync(ACCESS_TOKEN_KEY, accessToken),
-    SecureStore.setItemAsync(REFRESH_TOKEN_KEY, refreshToken),
-  ]);
+  refreshTokenCache = refreshToken;
+  authTokensLoaded = true;
+
+  await enqueueTokenStoreMutation(async () => {
+    // Ignore an older queued write if a newer login, refresh or logout won.
+    if (writeVersion !== authStateVersion) return;
+    await SecureStore.setItemAsync(ACCESS_TOKEN_KEY, accessToken);
+    if (writeVersion !== authStateVersion) return;
+    await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, refreshToken);
+  });
 }
 
 export async function clearAuthTokens(): Promise<void> {
+  const clearVersion = ++authStateVersion;
   accessTokenCache = null;
-  await Promise.all([
-    SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY),
-    SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
-  ]);
+  refreshTokenCache = null;
+  authTokensLoaded = true;
+
+  await enqueueTokenStoreMutation(async () => {
+    if (clearVersion !== authStateVersion) return;
+    await Promise.all([
+      SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY),
+      SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
+    ]);
+  });
+}
+
+async function getTokenSnapshot(): Promise<{ accessToken: string | null; refreshToken: string | null }> {
+  await ensureAuthTokensLoaded();
+  return { accessToken: accessTokenCache, refreshToken: refreshTokenCache };
 }
 
 async function getAccessToken(): Promise<string | null> {
-  if (accessTokenCache) return accessTokenCache;
-  accessTokenCache = await SecureStore.getItemAsync(ACCESS_TOKEN_KEY);
-  return accessTokenCache;
+  return (await getTokenSnapshot()).accessToken;
 }
 
 async function decodeResponse<T>(response: Response): Promise<T> {
@@ -59,53 +114,114 @@ async function decodeResponse<T>(response: Response): Promise<T> {
   return payload as T;
 }
 
-async function refreshAccessToken(): Promise<boolean> {
-  if (!API_URL) return false;
+/**
+ * Refresh the session once for all concurrent 401 responses.
+ *
+ * If another request has already rotated the token since this request was
+ * sent, reuse that newer access token instead of rotating the refresh token
+ * a second time. This is important because refresh tokens are single-use.
+ */
+async function refreshAccessToken(rejectedAccessToken: string | null): Promise<string | null> {
+  if (!API_URL) return null;
+  await ensureAuthTokensLoaded();
+
+  const latestAccessToken = accessTokenCache;
+  if (latestAccessToken && latestAccessToken !== rejectedAccessToken) {
+    return latestAccessToken;
+  }
+
   if (refreshPromise) return refreshPromise;
-  refreshPromise = (async () => {
-    const refreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
-    if (!refreshToken) return false;
+
+  const refreshToken = refreshTokenCache;
+  if (!refreshToken) return null;
+
+  const startVersion = authStateVersion;
+  let thisRefresh: Promise<string | null>;
+  thisRefresh = (async () => {
     try {
       const response = await fetch(`${API_URL}/auth/refresh`, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken }),
       });
+
       if (!response.ok) {
-        await clearAuthTokens();
-        return false;
+        // Only clear the session for an explicitly rejected refresh token.
+        // Transient server/network failures must not sign the user out.
+        if ([400, 401, 403].includes(response.status) && authStateVersion === startVersion) {
+          await clearAuthTokens();
+        }
+        return null;
       }
-      const payload = await response.json();
-      if (!payload?.accessToken || !payload?.refreshToken) {
-        await clearAuthTokens();
-        return false;
-      }
+
+      const payload = await response.json().catch(() => null);
+      if (!payload?.accessToken || !payload?.refreshToken) return null;
+
+      // A login/logout may have happened while the refresh request was in
+      // flight. Never allow an old refresh response to overwrite that session.
+      if (authStateVersion !== startVersion) return accessTokenCache;
+
       await saveAuthTokens(payload.accessToken, payload.refreshToken);
-      return true;
+      return payload.accessToken as string;
     } catch {
-      return false;
-    } finally {
-      refreshPromise = null;
+      return null;
     }
-  })();
-  return refreshPromise;
+  })().finally(() => {
+    if (refreshPromise === thisRefresh) refreshPromise = null;
+  });
+  refreshPromise = thisRefresh;
+  return thisRefresh;
+}
+
+function normalizeHeaders(input: RequestInit['headers']): Record<string, string> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (!input) return headers;
+
+  if (Array.isArray(input)) {
+    for (const [key, value] of input) headers[key] = value;
+  } else if (typeof Headers !== 'undefined' && input instanceof Headers) {
+    input.forEach((value, key) => { headers[key] = value; });
+  } else {
+    Object.assign(headers, input as Record<string, string>);
+  }
+  return headers;
+}
+
+async function sendApiRequest(path: string, options: RequestInit, accessToken: string | null): Promise<Response> {
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const headers = normalizeHeaders(options.headers);
+
+  // Remove any caller-supplied casing variant so there is exactly one bearer
+  // header, always populated from the current session snapshot.
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === 'authorization') delete headers[key];
+  }
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+
+  const hasContentType = Object.keys(headers).some((key) => key.toLowerCase() === 'content-type');
+  if (options.body !== undefined && options.body !== null && !isForm && !hasContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  return fetch(`${API_URL}${path.startsWith('/') ? path : `/${path}`}`, { ...options, headers });
 }
 
 export async function apiRequest<T>(path: string, options: RequestInit = {}, retry = true): Promise<T> {
   if (!API_URL) throw new Error('The BookInn API is not configured. Set EXPO_PUBLIC_API_URL in the mobile .env file.');
-  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
-  const token = await getAccessToken();
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
-  };
-  if (options.body && !isForm && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(`${API_URL}${path.startsWith('/') ? path : `/${path}`}`, { ...options, headers });
-  if (response.status === 401 && retry && (!path.startsWith('/auth/') || path === '/auth/me')) {
-    if (await refreshAccessToken()) return apiRequest<T>(path, options, false);
-    await clearAuthTokens();
+
+  const tokenUsed = await getAccessToken();
+  let response = await sendApiRequest(path, options, tokenUsed);
+
+  const mayRefresh = !path.startsWith('/auth/') || path === '/auth/me';
+  if (response.status === 401 && retry && mayRefresh) {
+    const refreshedAccessToken = await refreshAccessToken(tokenUsed);
+    if (refreshedAccessToken) {
+      // Retry explicitly with the token returned by the shared refresh flow.
+      // Do not depend on a second cache read that could race with other calls.
+      response = await sendApiRequest(path, options, refreshedAccessToken);
+    }
   }
+
   return decodeResponse<T>(response);
 }
 

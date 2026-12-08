@@ -404,12 +404,8 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
     setRemoteError('');
     setRequiresSignIn(false);
     try {
-      // /auth/me refreshes an expired access token using the stored refresh token.
-      // Do this before loading the protected messages endpoint.
-      const session = await bookinnApi.auth.me();
-      if (session.user.id !== currentUserId) {
-        throw new ApiClientError(401, { code: 'SESSION_MISMATCH', message: 'Your sign-in session has changed.' });
-      }
+      // The API client handles bearer-token refresh for this protected request.
+      // Avoid a separate /auth/me preflight that can race with other startup calls.
       const result = await bookinnApi.messages.conversations() as any;
       setConversations(result.conversations || []);
     } catch (error) {
@@ -443,8 +439,6 @@ export function MessagesScreen({ navigate, goBack, currentRole, currentUserId }:
     setRemoteError('');
     setRequiresSignIn(false);
     try {
-      const session = await bookinnApi.auth.me();
-      if (session.user.id !== currentUserId) throw new ApiClientError(401, { code: 'SESSION_MISMATCH' });
       const result = await bookinnApi.messages.list(selected) as any;
       setMessages(result.messages || []);
     } catch (error) {

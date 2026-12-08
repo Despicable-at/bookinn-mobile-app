@@ -512,10 +512,9 @@ export default function App() {
     }
 
     try {
-      const session = await bookinnApi.auth.me();
-      if (session.user.id !== userId) {
-        throw new ApiClientError(401, { code: 'SESSION_MISMATCH', message: 'Your sign-in session has changed. Please sign in again.' });
-      }
+      // The API client attaches the current bearer token and coordinates refresh
+      // if this request receives 401. Avoid a separate /auth/me preflight here:
+      // it adds another protected request and can race with other startup calls.
       await bookinnApi.messages.start({
         propertyId: selected.id,
         message: `Hello, I am interested in ${selected.name}. Please share more information about availability and the room options.`,
@@ -523,9 +522,9 @@ export default function App() {
       navigate('messages');
     } catch (error) {
       if (error instanceof ApiClientError && error.status === 401) {
-        Alert.alert('Sign-in required', 'Your session has expired. Please sign in again to message this host.', [
+        Alert.alert('Sign-in required', 'Please sign in again to message this host.', [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Sign in', onPress: () => { void handleSignOut().catch(() => {}); } },
+          { text: 'Sign in', onPress: () => navigate('signin') },
         ]);
         return;
       }
