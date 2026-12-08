@@ -65,7 +65,8 @@ function createApp() {
   app.use((_req, _res, next) => next(new ApiError(404, 'The requested API route does not exist.', 'ROUTE_NOT_FOUND')));
   app.use((error, _req, res, _next) => {
     if (error?.name === 'MulterError') {
-      return res.status(400).json({ success: false, error: { code: error.code || 'UPLOAD_ERROR', message: error.code === 'LIMIT_FILE_SIZE' ? 'Images must be 5 MB or smaller.' : 'The image upload could not be processed.' } });
+      const maxImageSize = process.env.VERCEL === '1' ? '4 MB' : '5 MB';
+      return res.status(400).json({ success: false, error: { code: error.code || 'UPLOAD_ERROR', message: error.code === 'LIMIT_FILE_SIZE' ? `Images must be ${maxImageSize} or smaller.` : 'The image upload could not be processed.' } });
     }
     if (error?.name === 'ZodError') {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Please check the submitted fields.', details: error.issues?.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) || [] } });

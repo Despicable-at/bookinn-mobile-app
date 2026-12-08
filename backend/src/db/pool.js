@@ -28,16 +28,20 @@ function buildSslConfig() {
 
 // Supabase's shared pooler can close idle TCP sessions. Keep the pool small,
 // use TCP keep-alives, and discard clients that report a socket error.
+const isVercel = process.env.VERCEL === '1';
 const requestedPoolMax = Number(env.dbPoolMax) || 3;
 const pool = new Pool({
   connectionString: env.databaseUrl,
-  max: Math.max(1, Math.min(requestedPoolMax, 5)),
-  idleTimeoutMillis: 15_000,
+  // Each serverless instance gets a deliberately small pool. Supabase's
+  // Transaction Pooler (port 6543) multiplexes these short-lived clients.
+  max: isVercel ? 1 : Math.max(1, Math.min(requestedPoolMax, 5)),
+  idleTimeoutMillis: isVercel ? 10_000 : 15_000,
   connectionTimeoutMillis: 15_000,
   keepAlive: true,
   keepAliveInitialDelayMillis: 10_000,
+  allowExitOnIdle: isVercel,
   ssl: buildSslConfig(),
-  application_name: 'bookinn-api',
+  application_name: isVercel ? 'bookinn-api-vercel' : 'bookinn-api',
 });
 
 // pg-pool emits this for unexpected errors on idle clients. Keep the

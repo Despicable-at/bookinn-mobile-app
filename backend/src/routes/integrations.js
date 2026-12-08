@@ -7,9 +7,14 @@ const { searchPlaces, reverseGeocode } = require('../services/maps');
 const { uploadImage } = require('../services/supabase-storage');
 
 const router = express.Router();
+// Vercel Functions normally cap request bodies at 4.5 MB. Keep enough room
+// for multipart boundaries/metadata; local development retains the 5 MB limit.
+const maxImageBytes = process.env.VERCEL === '1'
+  ? 4 * 1024 * 1024
+  : 5 * 1024 * 1024;
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  limits: { fileSize: maxImageBytes, files: 1 },
   fileFilter(_req, file, callback) {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) return callback(new ApiError(400, 'Only JPG, PNG and WEBP images are supported.', 'INVALID_IMAGE_TYPE'));
     callback(null, true);

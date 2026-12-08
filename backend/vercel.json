@@ -1,0 +1,12 @@
+{
+  "framework": "express",
+  "regions": [
+    "dub1"
+  ],
+  "functions": {
+    "src/server.js": {
+      "includeFiles": "certs/prod-ca-2021.crt",
+      "maxDuration": 30
+    }
+  }
+}
