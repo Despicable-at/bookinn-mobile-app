@@ -201,7 +201,3 @@ See [`docs/FREE_SERVICES_SETUP.md`](docs/FREE_SERVICES_SETUP.md) for the limits 
 - The Supabase migration has been reviewed and prepared, but it has **not** been pushed to your Supabase project; that action must be run from your signed-in Windows terminal.
 - No live Postgres connection, API deployment, image upload or provider transaction has been executed from this workspace.
 - Full Expo Go and physical Android/iOS testing still needs to be performed on your connected machine after `npm install`.
-
-## Security
-
-Never commit `.env` files. Never put `DATABASE_URL`, the Supabase `service_role` key, JWT secrets or `PAYOUT_ENCRYPTION_KEY` into the Expo app. The migration enables RLS on BookInn public tables with no mobile-client policies; the Express API connects with the private database role and enforces access checks. Use HTTPS and a real backup/restore plan before any public launch.
