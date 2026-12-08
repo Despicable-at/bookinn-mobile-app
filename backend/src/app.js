@@ -3,7 +3,14 @@ const cors = require('cors');
 const helmet = require('helmet');
 const compression = require('compression');
 const rateLimit = require('express-rate-limit');
-const { env } = require('./config/env');
+const { env, validateRuntimeConfig } = require('./config/env');
+
+// Vercel auto-detects src/app.js as the Express entrypoint. Validate the
+// required production settings before loading route modules that create the
+// PostgreSQL pool. Local startup validation remains in src/server.js.
+if (process.env.VERCEL === '1') {
+  validateRuntimeConfig();
+}
 const { ApiError } = require('./utils/errors');
 
 const authRoutes = require('./routes/auth');
@@ -78,4 +85,7 @@ function createApp() {
   return app;
 }
 
-module.exports = { createApp };
+// Export the Express instance itself. Vercel requires the detected Express
+// entrypoint to export the app as its default CommonJS export.
+const app = createApp();
+module.exports = app;
