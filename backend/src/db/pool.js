@@ -3,6 +3,21 @@ const path = require('node:path');
 const { Pool } = require('pg');
 const { env } = require('../config/env');
 
+function resolveCertificatePath(configuredPath) {
+  if (path.isAbsolute(configuredPath)) return configuredPath;
+
+  // Vercel Functions commonly execute with process.cwd() at /var/task,
+  // while this monorepo's backend source and certificate live under
+  // /var/task/backend. Resolve from this module first, then fall back to cwd
+  // for deployment layouts and local environments where the file is there.
+  const candidates = [
+    path.resolve(__dirname, '../../', configuredPath),
+    path.resolve(process.cwd(), configuredPath),
+  ];
+
+  return candidates.find((candidate) => fs.existsSync(candidate)) || candidates[0];
+}
+
 function buildSslConfig() {
   if (!env.databaseSsl) return undefined;
 
@@ -10,9 +25,15 @@ function buildSslConfig() {
     throw new Error('DATABASE_SSL_CA is required when DATABASE_SSL=true.');
   }
 
-  const certificatePath = path.resolve(process.cwd(), env.databaseSslCaPath);
+  const certificatePath = resolveCertificatePath(env.databaseSslCaPath);
   if (!fs.existsSync(certificatePath)) {
-    throw new Error(`Supabase SSL certificate not found: ${certificatePath}`);
+    const tried = path.isAbsolute(env.databaseSslCaPath)
+      ? certificatePath
+      : [
+          path.resolve(__dirname, '../../', env.databaseSslCaPath),
+          path.resolve(process.cwd(), env.databaseSslCaPath),
+        ].join(', ');
+    throw new Error(`Supabase SSL certificate not found. DATABASE_SSL_CA=${env.databaseSslCaPath}. Checked: ${tried}`);
   }
 
   const ca = fs.readFileSync(certificatePath, 'utf8');
@@ -32,8 +53,8 @@ const isVercel = process.env.VERCEL === '1';
 const requestedPoolMax = Number(env.dbPoolMax) || 3;
 const pool = new Pool({
   connectionString: env.databaseUrl,
-  // Each serverless instance gets a deliberately small pool. Supabase's
-  // Transaction Pooler (port 6543) multiplexes these short-lived clients.
+  // Each serverless instance gets one connection; transaction pooling
+  // multiplexes these short-lived clients across the Supabase pooler.
   max: isVercel ? 1 : Math.max(1, Math.min(requestedPoolMax, 5)),
   idleTimeoutMillis: isVercel ? 10_000 : 15_000,
   connectionTimeoutMillis: 15_000,
