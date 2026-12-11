@@ -9,17 +9,7 @@ BookInn is an accommodation marketplace for apartments, hotels, hostels and gues
 - **Database:** Supabase Free Postgres, deployed through Supabase CLI migrations.
 - **Images:** Supabase Storage Free bucket (`bookinn-media`), uploaded through the authenticated Express API.
 - **Maps:** OpenStreetMap tiles + Leaflet and public Nominatim search, with strict rate limiting and attribution. No Google Maps key is required.
-- **Email codes:** Development console mode. Codes print in the backend terminal; no email provider is enabled.
-- **Payments and automatic payouts:** Disabled until a provider is selected and the business approves transaction fees. The Paystack adapter is retained but `PAYMENT_MODE=disabled` by default.
-- **Notifications:** In-app notifications use the database. Remote push is disabled by default.
-
-The mobile app calls Express; it never connects directly to PostgreSQL and never contains the database password or service-role key.
-
-## Important: create a separate BookInn Supabase project
-
-Create a new project named `BookInn` in [Supabase Dashboard](https://supabase.com/dashboard). Do not link this project folder to OTMA Streetlight Portal. BookInn's SQL creates its own `public.users`, `properties`, `room_types`, `bookings`, payment and host tables.
-
-The Supabase Free plan has usage limits and projects can pause after inactivity. Review the current [Supabase pricing page](https://supabase.com/pricing) before launch.
+- **Notifications:** In-app notifications use the database.
 
 ## Project layout
 
@@ -27,14 +17,12 @@ The Supabase Free plan has usage limits and projects can pause after inactivity.
 BookInn-Mobile-Expo/
 ├── App.tsx
 ├── app.config.js
-├── .env.example                     # Expo public config only
 ├── src/
 │   ├── screens/                     # Guest, host and platform-admin UI
 │   ├── components/OpenStreetMapView.tsx
 │   ├── services/api.ts              # Typed Express API client
 │   └── services/push.ts             # Disabled by default
 ├── backend/
-│   ├── .env.example                 # Server secrets; copy to backend/.env
 │   ├── db/migrations/                # Standalone PostgreSQL workflow only
 │   ├── src/routes/                  # Express API routes
 │   ├── src/services/                # Auth, maps, storage, payment adapter
@@ -100,16 +88,6 @@ After the schema is pushed, open a terminal in `backend`:
 Copy-Item .env.example .env
 npm install
 ```
-
-Configure `backend/.env` with:
-
-- Supabase **Session Pooler** connection string as `DATABASE_URL`.
-- `DATABASE_SSL=true`.
-- Project URL and server-only legacy `service_role` key for Storage.
-- Three unique JWT/token secrets.
-- `ADMIN_NAME`, `ADMIN_EMAIL` and a private `ADMIN_PASSWORD`.
-- A 64-character hex `PAYOUT_ENCRYPTION_KEY`.
-- Keep `PAYMENT_MODE=disabled`, `EMAIL_MODE=console` and `PUSH_NOTIFICATIONS_ENABLED=false` for the zero-paid-service setup.
 
 Create the first BookInn admin and start the API:
 
